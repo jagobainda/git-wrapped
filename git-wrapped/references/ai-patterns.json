@@ -1,0 +1,62 @@
+{
+  "_doc": "AI-assistance signatures. A user commit counts as AI-assisted when ANY pattern matches. field: 'trailer' (each trailer line 'Key: value'), 'message' (full commit message), 'author' ('Name <email>', mailmapped and raw). Regexes are Python 're' syntax, matched with re.search. Add your own with 'ai_patterns_extra' in wrapped.config.json (same shape as a tool entry).",
+  "version": 1,
+  "tools": [
+    {"id": "claude", "label": "Claude", "patterns": [
+      {"field": "trailer", "regex": "(?i)^co-authored-by:.*\\bclaude\\b"},
+      {"field": "trailer", "regex": "(?i)noreply@anthropic\\.com"},
+      {"field": "message", "regex": "(?i)generated with \\[?claude( code)?\\]?"},
+      {"field": "message", "regex": "(?i)claude\\.(ai|com)/(code|claude-code)"}
+    ]},
+    {"id": "copilot", "label": "GitHub Copilot", "patterns": [
+      {"field": "trailer", "regex": "(?i)^co-authored-by:.*\\bcopilot\\b"},
+      {"field": "trailer", "regex": "(?i)copilot@github\\.com|\\+copilot@users\\.noreply\\.github\\.com"},
+      {"field": "author", "regex": "(?i)copilot-swe-agent|\\bcopilot\\b.*\\[bot\\]"}
+    ]},
+    {"id": "cursor", "label": "Cursor", "patterns": [
+      {"field": "trailer", "regex": "(?i)^co-authored-by:.*\\bcursor\\b"},
+      {"field": "trailer", "regex": "(?i)cursoragent@cursor\\.com"},
+      {"field": "author", "regex": "(?i)cursoragent@cursor\\.com|cursor agent"}
+    ]},
+    {"id": "opencode", "label": "OpenCode", "patterns": [
+      {"field": "trailer", "regex": "(?i)^co-authored-by:.*\\bopencode\\b"},
+      {"field": "message", "regex": "(?i)generated with \\[?opencode|opencode\\.ai"}
+    ]},
+    {"id": "codex", "label": "OpenAI Codex", "patterns": [
+      {"field": "trailer", "regex": "(?i)^co-authored-by:.*\\bcodex\\b"},
+      {"field": "trailer", "regex": "(?i)noreply@openai\\.com"},
+      {"field": "message", "regex": "(?i)generated (with|by) \\[?(openai )?codex"},
+      {"field": "author", "regex": "(?i)chatgpt-codex-connector|codex\\[bot\\]"}
+    ]},
+    {"id": "gemini", "label": "Gemini", "patterns": [
+      {"field": "trailer", "regex": "(?i)^co-authored-by:.*\\bgemini\\b"},
+      {"field": "author", "regex": "(?i)gemini-code-assist|google-labs-jules|\\bjules\\b.*\\[bot\\]"},
+      {"field": "message", "regex": "(?i)generated (with|by) \\[?gemini"}
+    ]},
+    {"id": "aider", "label": "Aider", "patterns": [
+      {"field": "message", "regex": "(?i)^aider: "},
+      {"field": "author", "regex": "(?i)\\(aider\\)"},
+      {"field": "trailer", "regex": "(?i)^co-authored-by:.*\\baider\\b"}
+    ]},
+    {"id": "windsurf", "label": "Windsurf / Codeium", "patterns": [
+      {"field": "trailer", "regex": "(?i)^co-authored-by:.*\\b(windsurf|codeium|cascade)\\b"}
+    ]},
+    {"id": "devin", "label": "Devin", "patterns": [
+      {"field": "author", "regex": "(?i)devin-ai-integration"},
+      {"field": "trailer", "regex": "(?i)^co-authored-by:.*\\bdevin\\b"}
+    ]},
+    {"id": "amazonq", "label": "Amazon Q", "patterns": [
+      {"field": "trailer", "regex": "(?i)^co-authored-by:.*\\b(amazon q|amazonq|q developer)\\b"},
+      {"field": "author", "regex": "(?i)amazon-q-developer"}
+    ]},
+    {"id": "cline", "label": "Cline / Roo", "patterns": [
+      {"field": "trailer", "regex": "(?i)^co-authored-by:.*\\b(cline|roo ?code|roo)\\b"}
+    ]},
+    {"id": "junie", "label": "JetBrains Junie / AI Assistant", "patterns": [
+      {"field": "trailer", "regex": "(?i)^co-authored-by:.*\\b(junie|jetbrains ai)\\b"}
+    ]},
+    {"id": "other", "label": "Otra IA / Other AI", "patterns": [
+      {"field": "trailer", "regex": "(?i)^(assisted-by|generated-by|ai-assisted|co-developed-by|ai-generated):"}
+    ]}
+  ]
+}

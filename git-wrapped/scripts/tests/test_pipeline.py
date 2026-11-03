@@ -1,0 +1,367 @@
+"""End-to-end tests on synthetic repos (temp dir only).
+
+  python -m unittest discover -s git-wrapped/scripts/tests -v
+  KEEP_FIXTURE=1 ...   keeps the temp dir (outputs under <tmp>/work/out/2026/) for visual review.
+
+Expected values are derived by hand from the commit list in fixture.py.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SCRIPTS = HERE.parent
+sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(HERE))
+import common as C  # noqa: E402
+from fixture import build_fixture, remove_tree  # noqa: E402
+
+
+def run_script(env, *args):
+    p = subprocess.run([sys.executable, *map(str, args)], capture_output=True, text=True, env=env, encoding="utf-8")
+    if p.returncode != 0:
+        raise AssertionError(f"{args[0]} failed:\n{p.stdout}\n{p.stderr}")
+    return p.stdout
+
+
+class Pipeline(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="git-wrapped-test-"))
+        fx = build_fixture(cls.tmp / "fixture")
+        cls.env = dict(fx["env"], PYTHONIOENCODING="utf-8")
+        cls.work = cls.tmp / "work"
+        cls.work.mkdir()
+        base = {
+            "identity": {"emails": ["ana@example.com"], "names": []},
+            "sources": {"scan": [str(fx["repos"])], "depth": 2, "repos": []},
+            "privacy": {"anonymize_private": True, "public_repos": ["acme/alpha"]},
+            "outputs": ["card-vertical", "card-horizontal", "card-square", "report-html", "report-md"],
+            "theme": "both", "lang": "es", "output_dir": "out",
+        }
+        for year in (2025, 2026):
+            cfg = dict(base, period={"start": f"{year}-01-01", "end": f"{year}-12-31", "label": str(year)})
+            path = cls.work / f"wrapped.{year}.json"
+            path.write_text(json.dumps(cfg), encoding="utf-8")
+            run_script(cls.env, SCRIPTS / "collect.py", "run", "--config", path)
+            run_script(cls.env, SCRIPTS / "build_dataset.py", "--config", path)
+        cls.cfg2026 = cls.work / "wrapped.2026.json"
+        cls.out = cls.work / "out" / "2026"
+        cls.ds = json.loads((cls.out / "dataset.json").read_text(encoding="utf-8"))
+
+    @classmethod
+    def tearDownClass(cls):
+        if os.environ.get("KEEP_FIXTURE"):
+            print(f"\n[fixture kept at {cls.tmp}]")
+        else:
+            remove_tree(cls.tmp)
+
+    # ------------------------------------------------------------------ dataset exactness
+    def test_totals(self):
+        t = self.ds["totals"]
+        self.assertEqual(t["commits"], 13)
+        self.assertEqual(t["merges"], 1)
+        self.assertEqual(t["lines_added"], 560)
+        self.assertEqual(t["lines_deleted"], 93)
+        self.assertEqual(t["files_touched"], 9)
+        self.assertEqual(t["repos_active"], 3)
+        self.assertEqual(t["active_days"], 12)
+        self.assertEqual(t["atypical_commits"], 1)
+        self.assertEqual(t["atypical_lines_added"], 6000)
+
+    def test_sources_and_dedup(self):
+        s = self.ds["sources"]
+        self.assertEqual(s["checkouts_scanned"], 4)
+        self.assertEqual(s["repos_scanned"], 3)
+        self.assertEqual(s["duplicate_user_commits_skipped"], 8)
+        self.assertEqual({p["id"] for p in s["platforms"]}, {"github", "gitlab", "local"})
+
+    def test_calendar(self):
+        c = self.ds["calendar"]
+        self.assertEqual(len(c["days"]), 365)
+        self.assertEqual(c["longest_streak"], {"days": 4, "start": "2026-01-01", "end": "2026-01-04"})
+        self.assertEqual(c["busiest_day"]["date"], "2026-03-10")
+        self.assertEqual(c["busiest_day"]["count"], 2)
+        self.assertEqual(c["busiest_month"], {"month": "2026-03", "commits": 6})
+        self.assertEqual(c["longest_break"], {"days": 198, "after": "2026-06-15", "before": "2026-12-31"})
+        day = {d["date"]: d for d in c["days"]}
+        self.assertEqual(day["2026-01-01"]["count"], 1)   # 00:30+02:00 -> local date counts, not UTC
+        self.assertEqual(day["2026-03-10"]["level"], 4)
+        self.assertEqual(day["2026-01-02"]["level"], 2)
+
+    def test_time(self):
+        t = self.ds["time"]
+        self.assertEqual(t["by_weekday"], [2, 3, 0, 2, 1, 2, 3])
+        self.assertEqual(t["night_commits"], 3)
+        self.assertEqual(t["night_pct"], 23.1)
+        self.assertEqual(t["weekend_commits"], 5)
+        self.assertEqual(t["weekend_pct"], 38.5)
+        self.assertEqual(t["peak_hour"], 10)
+        self.assertEqual(t["peak_weekday"], 1)
+        self.assertEqual(t["by_hour"][22], 1)            # 22:00-05:00 stays 22h local
+        self.assertEqual(t["by_hour"][23], 2)
+
+    def test_repos(self):
+        top = self.ds["repos"]["top"]
+        self.assertEqual([r["name"] for r in top], ["alpha", "beta", "gamma"])
+        self.assertEqual([r["commits"] for r in top], [8, 3, 2])
+        self.assertEqual((top[0]["lines_added"], top[0]["lines_deleted"]), (267, 92))
+        self.assertEqual([r["platform"] for r in top], ["github", "gitlab", "local"])
+        self.assertEqual([r["visibility"] for r in top], ["public", "unknown", "private"])
+        self.assertEqual([r["anon_index"] for r in top], [None, 1, 2])
+        self.assertEqual(top[0]["share_pct"], 61.5)
+
+    def test_languages(self):
+        lg = self.ds["languages"]
+        self.assertEqual([(l["name"], l["churn"]) for l in lg["top"]],
+                         [("Go", 232), ("Python", 194), ("TypeScript", 160), ("Rust", 62)])
+        self.assertEqual([l["share_pct"] for l in lg["top"]], [35.8, 29.9, 24.7, 9.6])
+        self.assertEqual([(l["name"], l["churn"]) for l in lg["other_types"]], [("Markdown", 5)])
+
+    def test_highlights(self):
+        h = self.ds["highlights"]
+        self.assertEqual(h["first_commit"]["subject"], "feat: add parser")
+        self.assertEqual(h["last_commit"]["subject"], "feat: rust tool")
+        self.assertEqual((h["biggest_commit"]["subject"], h["biggest_commit"]["churn"]), ("feat: initial go service", 200))
+        self.assertEqual((h["biggest_cleanup"]["subject"], h["biggest_cleanup"]["lines_deleted"]), ("cleanup: remove legacy", 90))
+        self.assertEqual([a["subject"] for a in h["atypical_commits"]], ["vendor: import big dataset"])
+        files = [(f["path"], f["commits"]) for f in self.ds["files"]["top"]]
+        self.assertEqual(files[0], ("main.go", 3))
+        self.assertIn(("src/core/parser.py", 2), files)   # rename '{ => core}' resolved to the new path
+        self.assertNotIn("package-lock.json", [f[0] for f in files])
+
+    def test_messages(self):
+        m = self.ds["messages"]
+        self.assertEqual(m["conventional_commits"], 10)
+        self.assertEqual(m["conventional_pct"], 76.9)
+        self.assertEqual(m["conventional_types"][0], {"type": "feat", "count": 5})
+        self.assertEqual(m["fix_commits"], 3)
+        self.assertEqual(m["shortest"]["subject"], "wip")
+        self.assertTrue(m["longest"]["subject"].startswith("feat: experiment in clone"))
+        self.assertEqual(m["top_words"][:2], [{"word": "add", "count": 2}, {"word": "parser", "count": 2}])
+
+    def test_collaboration(self):
+        c = self.ds["collaboration"]
+        self.assertEqual(c["coauthors"], [{"name": "Bob Builder", "commits": 1}])
+        self.assertEqual(c["commits_with_coauthors"], 3)
+        self.assertEqual(c["coauthored_by_you"], 1)
+        self.assertEqual([(p["name"], p["their_commits"]) for p in c["shared_repo_people"]],
+                         [("Alice Smith", 2), ("Bob Builder", 1), ("Carol Jones", 1)])
+        self.assertEqual(c["solo_repos"], 1)
+
+    def test_ai(self):
+        a = self.ds["ai"]
+        self.assertEqual(a["assisted_commits"], 2)
+        self.assertEqual(a["assisted_pct"], 15.4)
+        self.assertEqual(a["assisted_lines"], 150)
+        self.assertEqual(a["assisted_lines_pct"], 23.0)
+        self.assertEqual([t["id"] for t in a["by_tool"]], ["claude", "copilot"])
+        self.assertEqual(a["first_assisted"]["date"], "2026-01-03")
+
+    def test_yoy(self):
+        y = self.ds["yoy"]
+        self.assertEqual(y["previous_label"], "2025")
+        self.assertEqual(y["deltas"]["commits"], {"previous": 2, "current": 13, "delta": 11, "pct": 550.0})
+
+    def test_deterministic(self):
+        first = (self.out / "dataset.json").read_bytes()
+        run_script(self.env, SCRIPTS / "build_dataset.py", "--config", self.cfg2026, "--out", self.tmp / "again.json")
+        self.assertEqual(first, (self.tmp / "again.json").read_bytes())
+
+    def test_no_absolute_paths_in_dataset(self):
+        text = (self.out / "dataset.json").read_text(encoding="utf-8")
+        self.assertNotIn(str(self.tmp), text)
+        self.assertNotIn(str(self.tmp).replace("\\", "/"), text)
+
+    # ------------------------------------------------------------------ read-only guarantees
+    def test_every_recorded_command_is_whitelisted(self):
+        lines = (self.out / "raw" / "commands.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertGreater(len(lines), 10)
+        subs = set()
+        for line in lines:
+            rec = json.loads(line)
+            if rec["program"] == "git":
+                subs.add(C.validate_git_args(rec["argv"]))
+            else:
+                C.validate_cli_args(rec["program"], rec["argv"])
+        self.assertTrue(subs <= C.ALLOWED_GIT_SUBCOMMANDS)
+        self.assertIn("log", subs)
+
+    def test_repos_unchanged(self):
+        repos = self.tmp / "fixture" / "repos"
+        before = {p: p.stat().st_mtime_ns for p in repos.rglob("*") if p.is_file() and ".git" in p.parts}
+        run_script(self.env, SCRIPTS / "collect.py", "run", "--config", self.cfg2026, "--out", self.tmp / "out-ro")
+        after = {p: p.stat().st_mtime_ns for p in repos.rglob("*") if p.is_file() and ".git" in p.parts}
+        self.assertEqual(before, after, "collect.py must not write anything inside .git")
+
+
+    def test_candidates(self):
+        out = json.loads(run_script(self.env, SCRIPTS / "collect.py", "candidates", "--scan", self.tmp / "fixture" / "repos",
+                                    "--depth", "2", "--since", "2026-01-01"))
+        self.assertEqual(out["repos_found"], 4)
+        self.assertEqual(out["identity_candidates"][0]["email"], "ana@example.com")
+        self.assertIn("github", out["cli"])
+
+    # ------------------------------------------------------------------ render
+    def _render(self, *extra, cfg=None, expect_rc=0):
+        args = [sys.executable, str(SCRIPTS / "render.py"), "--config", str(cfg or self.cfg2026), *map(str, extra)]
+        p = subprocess.run(args, capture_output=True, text=True, env=self.env, encoding="utf-8")
+        self.assertEqual(p.returncode, expect_rc, p.stdout + p.stderr)
+        return p
+
+    def _narrative(self):
+        return json.loads((HERE / "fixture_narrative.json").read_text(encoding="utf-8"))
+
+    def test_render_all_outputs(self):
+        shutil.copy(HERE / "fixture_narrative.json", self.out / "narrative.json")
+        p = self._render("--no-png")
+        self.assertNotIn("warning", p.stderr)
+        names = {Path(l).name for l in p.stdout.split()}
+        expected = {f"{k}-{t}.html" for k in ("card-vertical", "card-horizontal", "card-square") for t in ("dark", "light")}
+        self.assertTrue(expected | {"report.html", "report.md"} <= names, names)
+        for name in names:
+            text = (self.out / name).read_text(encoding="utf-8")
+            self.assertNotIn("{{", text, name)
+            self.assertIsNone(re.search(r"\{[a-z_]+(\.[\w\[\]]+)+(\|\w+)?\}", text), name)
+        html_report = (self.out / "report.html").read_text(encoding="utf-8")
+        self.assertIn("acme/alpha", html_report)
+        self.assertNotIn("<script src", html_report)          # self-contained
+        self.assertNotIn("<link", html_report)
+        self.assertIn("13 commits en 3 repos", html_report)    # narrative placeholder resolved with dataset values
+        md = (self.out / "report.md").read_text(encoding="utf-8")
+        self.assertIn("```mermaid\nxychart-beta", md)
+        self.assertIn("```mermaid\npie showData", md)
+        self.assertIn("<details>", md)
+        card = (self.out / "card-vertical-dark.html").read_text(encoding="utf-8")
+        self.assertNotIn("gamma", card)
+        self.assertNotIn("team/beta", card)
+
+    def test_anonymize(self):
+        import render
+        strings = json.loads((C.TEMPLATES_DIR / "i18n.json").read_text(encoding="utf-8"))["es"]
+        anon, _ = render.anonymize(self.ds, strings)
+        self.assertEqual([r["name"] for r in anon["repos"]["top"]], ["alpha", "Proyecto secreto #1", "Proyecto secreto #2"])
+        self.assertEqual(anon["highlights"]["last_commit"]["repo"], "Proyecto secreto #2")
+        self.assertEqual(self.ds["repos"]["top"][2]["name"], "gamma")   # original untouched
+
+    def test_narrative_validation(self):
+        bad_cases = {
+            "unknown ref": lambda n: n["stories"][0]["refs"].append("totals.nope"),
+            "unknown placeholder": lambda n: n.__setitem__("tagline", {"text": "{totals.typo} commits", "refs": ["totals.commits"]}),
+            "missing refs": lambda n: n["intro"].__setitem__("refs", []),
+            "too few stories": lambda n: n.__setitem__("stories", n["stories"][:2]),
+            "unknown card story": lambda n: n["cards"].__setitem__("stories", ["nope"]),
+        }
+        for label, mutate in bad_cases.items():
+            with self.subTest(label):
+                n = self._narrative()
+                mutate(n)
+                path = self.tmp / "bad-narrative.json"
+                path.write_text(json.dumps(n), encoding="utf-8")
+                self._render("--check", "--narrative", path, expect_rc=2)
+        n = self._narrative()
+        n["tagline"]["text"] = "Hiciste 13 commits"                    # literal number: warning, error with --strict
+        path = self.tmp / "warn-narrative.json"
+        path.write_text(json.dumps(n), encoding="utf-8")
+        self.assertIn("literal digits", self._render("--check", "--narrative", path).stderr)
+        self._render("--check", "--strict", "--narrative", path, expect_rc=2)
+
+    def test_render_english_and_png(self):
+        import render
+        cfg = json.loads(self.cfg2026.read_text(encoding="utf-8"))
+        cfg.update(lang="en", theme="dark", outputs=["card-horizontal", "report-md"])
+        cpath = self.tmp / "wrapped.en.json"
+        cpath.write_text(json.dumps(cfg), encoding="utf-8")
+        outdir = self.tmp / "out-en"
+        n = self._narrative()
+        n["lang"] = "en"
+        npath = self.tmp / "narrative.en.json"
+        npath.write_text(json.dumps(n), encoding="utf-8")
+        extra = [] if render.find_browser() else ["--no-png"]
+        self._render("--dataset", self.out / "dataset.json", "--narrative", npath, "--out", outdir, *extra, cfg=cpath)
+        md = (outdir / "report.md").read_text(encoding="utf-8")
+        self.assertIn("Contribution calendar", md)
+        self.assertIn("+560", md)
+        png = outdir / "card-horizontal-dark.png"
+        if not extra:
+            self.assertEqual(render.png_size(png), (1200, 630))
+
+
+class Whitelist(unittest.TestCase):
+    FORBIDDEN = [
+        ["commit", "-m", "x"], ["checkout", "main"], ["switch", "main"], ["reset", "--hard"], ["fetch"],
+        ["pull"], ["push"], ["gc"], ["commit-graph", "write"], ["config", "user.name", "x"],
+        ["config", "--unset", "user.name"], ["config", "--get", "--global", "user.name"], ["config", "set", "a.b", "c"],
+        ["tag", "v1"], ["branch", "x"], ["stash"], ["remote", "add", "o", "u"], ["maintenance", "run"],
+        ["log", "--output=x.txt"], ["diff"], ["diff", "--ext-diff", "--stat"], ["-c", "core.hooksPath=x", "log"],
+        ["--git-dir=x", "log"], ["update-ref", "HEAD", "x"], ["notes", "add"], ["worktree", "add", "x"], ["repack"],
+        ["prune"], ["clean", "-fd"], ["rm", "x"], ["mv", "a", "b"], ["apply", "x"], ["am"], ["rebase", "main"],
+        ["merge", "x"], ["cherry-pick", "x"], ["revert", "x"], ["restore", "."], ["init"], ["clone", "x"],
+        ["fast-import"], ["replace", "a", "b"], ["submodule", "update"], ["lfs", "pull"],
+    ]
+    ALLOWED = [
+        ["-C", "r", "log", "--branches", "--numstat"], ["rev-list", "--count", "HEAD"], ["shortlog", "-sne"],
+        ["for-each-ref"], ["show", "HEAD"], ["cat-file", "-p", "HEAD"], ["ls-files"], ["ls-tree", "HEAD"],
+        ["diff", "--numstat", "a", "b"], ["rev-parse", "HEAD"], ["config", "--get", "user.email"],
+        ["config", "--get-regexp", "^remote"], ["count-objects", "-v"], ["-c", "core.quotepath=false", "--no-pager", "log"],
+    ]
+
+    def test_forbidden(self):
+        for argv in self.FORBIDDEN:
+            with self.subTest(argv=argv), self.assertRaises(C.UnsafeCommand):
+                C.validate_git_args(argv)
+
+    def test_allowed(self):
+        for argv in self.ALLOWED:
+            with self.subTest(argv=argv):
+                C.validate_git_args(argv)
+
+    def test_cli(self):
+        C.validate_cli_args("gh", ["api", "graphql", "-f", "query=query{viewer{login}}"])
+        C.validate_cli_args("glab", ["api", "user"])
+        for prog, argv in [("gh", ["api", "graphql", "-f", "query=mutation{x}"]), ("gh", ["repo", "delete", "x"]),
+                           ("gh", ["api", "repos/a/b", "-X", "DELETE"]), ("gh", ["api", "repos/a/b/issues", "-f", "title=x"]),
+                           ("glab", ["api", "projects", "-X", "POST"]), ("az", ["repos", "pr", "create"]), ("curl", ["x"])]:
+            with self.subTest(argv=argv), self.assertRaises(C.UnsafeCommand):
+                C.validate_cli_args(prog, argv)
+
+    def test_runner_refuses(self):
+        r = C.Runner()
+        with self.assertRaises(C.UnsafeCommand):
+            r.git_text(".", ["commit", "-m", "nope"])
+        self.assertEqual(r.audit, [])
+
+
+class Helpers(unittest.TestCase):
+    def test_rename(self):
+        self.assertEqual(C.resolve_rename("src/{ => core}/parser.py"), "src/core/parser.py")
+        self.assertEqual(C.resolve_rename("{old => new}/a.py"), "new/a.py")
+        self.assertEqual(C.resolve_rename("a.py => b.py"), "b.py")
+
+    def test_filter(self):
+        f = C.PathFilter(["node_modules/", "*.min.js", "package-lock.json", "docs/**/*.pdf"])
+        self.assertTrue(f.excluded("web/node_modules/x/y.js"))
+        self.assertTrue(f.excluded("a/b/app.MIN.js"))
+        self.assertTrue(f.excluded("package-lock.json"))
+        self.assertTrue(f.excluded("docs/a/b/c.pdf"))
+        self.assertFalse(f.excluded("src/node_modules.py"))
+
+    def test_remote(self):
+        self.assertEqual(C.parse_remote("git@github.com:acme/x.git")["platform"], "github")
+        self.assertEqual(C.parse_remote("https://tok:abc@gitlab.example.com/g/sub/x")["owner"], "g/sub")
+        self.assertNotIn("tok", C.parse_remote("https://tok:abc@gitlab.example.com/g/x")["url"])
+        self.assertEqual(C.parse_remote("https://dev.azure.com/org/proj/_git/repo")["platform"], "azure")
+        self.assertEqual(C.parse_remote("C:/repos/x")["platform"], "local")
+        self.assertEqual(C.parse_remote(None)["platform"], "local")
+
+
+if __name__ == "__main__":
+    unittest.main()

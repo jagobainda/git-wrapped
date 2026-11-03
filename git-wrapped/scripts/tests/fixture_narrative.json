@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0.0",
+  "lang": "es",
+  "title": {"text": "{period.label}: el año en que Ana domó tres repos", "refs": ["period.label", "totals.repos_active"]},
+  "tagline": {"text": "{totals.commits} commits, {totals.active_days} días de teclado y un búho nocturno con ayuda de la IA.", "refs": ["totals.commits", "totals.active_days", "time.night_pct", "ai.assisted_pct"]},
+  "intro": {"text": "Entre {period.start|date} y {period.end|date} hiciste {totals.commits} commits en {totals.repos_active} repos, añadiste {totals.lines_added} líneas y borraste {totals.lines_deleted}. Marzo fue tu mes grande; junio, en cambio, fue para desconectar.", "refs": ["period.start", "period.end", "totals.commits", "totals.repos_active", "totals.lines_added", "totals.lines_deleted", "calendar.busiest_month.month"]},
+  "stories": [
+    {"id": "weekend_warrior", "icon": "coffee", "headline": "El fin de semana también cuenta", "text": "El {time.weekend_pct} de tus commits cayó en sábado o domingo. El sofá es un IDE más.", "stat": {"ref": "time.weekend_pct", "label": "en finde"}, "refs": ["time.weekend_pct", "time.weekend_commits"]},
+    {"id": "night_owl", "icon": "moon", "headline": "Búho nocturno certificado", "text": "{time.night_commits} commits entre medianoche y las seis. El primero del año, a las {highlights.first_commit.time}.", "stat": {"ref": "time.night_pct", "label": "nocturnos"}, "refs": ["time.night_pct", "time.night_commits", "highlights.first_commit.time"]},
+    {"id": "ai_assisted", "icon": "sparkle", "headline": "Pair programming con robots", "text": "{ai.assisted_commits} commits llevan firma de IA, y suman el {ai.assisted_lines_pct} de las líneas.", "stat": {"ref": "ai.assisted_pct", "label": "con IA"}, "refs": ["ai.assisted_pct", "ai.assisted_commits", "ai.assisted_lines_pct"]},
+    {"id": "streak", "icon": "flame", "headline": "Arranque en llamas", "text": "{calendar.longest_streak.days} días seguidos programando, del {calendar.longest_streak.start|date} al {calendar.longest_streak.end|date}.", "stat": {"ref": "calendar.longest_streak.days", "label": "días seguidos"}, "refs": ["calendar.longest_streak.days", "calendar.longest_streak.start", "calendar.longest_streak.end"]},
+    {"id": "conventional", "icon": "message", "headline": "Mensajes con disciplina", "text": "El {messages.conventional_pct} sigue Conventional Commits. Y luego hay un «{messages.shortest.subject}».", "stat": {"ref": "messages.conventional_pct", "label": "convencionales"}, "refs": ["messages.conventional_pct", "messages.shortest.subject"]},
+    {"id": "long_break", "icon": "sun", "headline": "Unas vacaciones de verdad", "text": "{calendar.longest_break.days} días sin commits tras el {calendar.longest_break.after|date}. Volviste justo para cerrar el año.", "stat": {"ref": "calendar.longest_break.days", "label": "días de descanso"}, "refs": ["calendar.longest_break.days", "calendar.longest_break.after"]}
+  ],
+  "sections": {
+    "calendar": {"headline": "Marzo, a tope", "text": "Tu mes más activo fue {calendar.busiest_month.month|month} con {calendar.busiest_month.commits} commits; el día más intenso, el {calendar.busiest_day.date|date}.", "refs": ["calendar.busiest_month.month", "calendar.busiest_month.commits", "calendar.busiest_day.date"]},
+    "time": {"headline": "Las {time.peak_hour|hour}, tu hora punta", "text": "Los {time.peak_weekday|weekday} son tu día fuerte; el {time.night_pct} de tus commits es nocturno.", "refs": ["time.peak_hour", "time.peak_weekday", "time.night_pct"]},
+    "repos": {"headline": "{repos.top[0].name} se lleva la corona", "text": "Concentra el {repos.top[0].share_pct} de tus commits.", "refs": ["repos.top[0].name", "repos.top[0].share_pct"]},
+    "languages": {"headline": "{languages.top[0].name} por delante", "text": "Tocaste {languages.count} lenguajes; {languages.top[0].name} se queda con el {languages.top[0].share_pct} de los cambios.", "refs": ["languages.count", "languages.top[0].name", "languages.top[0].share_pct"]},
+    "highlights": {"headline": "Del primer «hola» al último commit", "text": "Tu commit más grande movió {highlights.biggest_commit.churn} líneas; tu mayor limpieza borró {highlights.biggest_cleanup.lines_deleted}.", "refs": ["highlights.biggest_commit.churn", "highlights.biggest_cleanup.lines_deleted"]},
+    "messages": {"headline": "Escribes como hablas", "text": "Tus palabras favoritas: «{messages.top_words[0].word}» y «{messages.top_words[1].word}». {messages.fix_commits} commits arreglan algo.", "refs": ["messages.top_words[0].word", "messages.top_words[1].word", "messages.fix_commits"]},
+    "collaboration": {"headline": "Nunca programas sola del todo", "text": "{collaboration.people_count} personas comparten repos contigo y {collaboration.coauthor_count} firmó commits a medias.", "refs": ["collaboration.people_count", "collaboration.coauthor_count"]},
+    "ai": {"headline": "La IA, tu copiloto ocasional", "text": "{ai.by_tool[0].label} aparece primero, desde el {ai.first_assisted.date|date}.", "refs": ["ai.by_tool[0].label", "ai.first_assisted.date"]},
+    "yoy": {"headline": "Pisando el acelerador", "text": "Pasaste de {yoy.deltas.commits.previous} a {yoy.deltas.commits.current} commits.", "refs": ["yoy.deltas.commits.previous", "yoy.deltas.commits.current"]}
+  },
+  "cards": {"stories": ["night_owl", "ai_assisted", "streak"]}
+}

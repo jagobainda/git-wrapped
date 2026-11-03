@@ -1,0 +1,16 @@
+{
+  "_doc": "Words ignored when ranking commit-message words (lower-case). Conventional-commit types and scopes are also ignored.",
+  "words": [
+    "the", "and", "for", "with", "from", "into", "this", "that", "not", "but", "are", "was", "were", "has", "have",
+    "had", "its", "it's", "all", "any", "can", "use", "using", "used", "via", "per", "out", "off", "now", "new",
+    "more", "less", "some", "when", "then", "than", "also", "only", "just", "into", "onto", "over", "under", "after",
+    "before", "while", "will", "should", "would", "could", "may", "might", "our", "your", "you", "they", "them",
+    "his", "her", "who", "what", "which", "where", "why", "how", "too", "very", "one", "two", "get", "set",
+    "del", "las", "los", "una", "uno", "unos", "unas", "para", "por", "con", "sin", "que", "como", "más", "mas",
+    "pero", "sus", "este", "esta", "esto", "estos", "estas", "ese", "esa", "eso", "del", "al", "lo", "le", "les",
+    "se", "ya", "muy", "todo", "toda", "todos", "todas", "sobre", "entre", "desde", "hasta", "cuando", "donde",
+    "también", "tambien", "nuevo", "nueva", "nuevos", "nuevas", "otro", "otra", "otros", "otras",
+    "feat", "fix", "docs", "style", "refactor", "perf", "test", "tests", "build", "chore", "revert", "wip",
+    "merge", "branch", "pull", "request", "remote", "tracking", "origin", "main", "master", "develop", "into"
+  ]
+}

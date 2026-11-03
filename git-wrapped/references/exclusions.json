@@ -1,0 +1,28 @@
+{
+  "_doc": "Default path exclusions. Syntax: 'dir/' = directory at any depth; pattern with '/' = glob on the full path (** allowed); otherwise glob on the file name. Case-insensitive. Applied both as git pathspecs (speed) and in the parser (exactness).",
+  "paths": [
+    "node_modules/", "vendor/", "dist/", "build/", "out/", "target/", ".next/", ".nuxt/",
+    ".svelte-kit/", "coverage/", "__pycache__/", ".venv/", "venv/", "bower_components/",
+    "Pods/", ".gradle/", "obj/", ".terraform/", "site-packages/", "_build/", ".parcel-cache/",
+
+    "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock",
+    "poetry.lock", "Pipfile.lock", "uv.lock", "pdm.lock", "Cargo.lock", "composer.lock",
+    "Gemfile.lock", "go.sum", "packages.lock.json", "project.assets.json", "flake.lock",
+    "mix.lock", "pubspec.lock", "Podfile.lock", "Package.resolved", "gradle.lockfile", "deno.lock",
+    "conan.lock", "paket.lock", "shard.lock",
+
+    "*.min.js", "*.min.css", "*.min.mjs", "*.map", "*.bundle.js", "*.chunk.js",
+    "*.g.cs", "*.g.i.cs", "*.designer.cs", "*.generated.*", "*_pb2.py", "*_pb2_grpc.py", "*.pb.go",
+    "*.pb.cc", "*.pb.h", "*.snap", "*.lock",
+
+    "*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.avif", "*.ico", "*.bmp", "*.tif", "*.tiff",
+    "*.psd", "*.ai", "*.sketch", "*.fig", "*.heic",
+    "*.mp4", "*.mov", "*.webm", "*.avi", "*.mkv", "*.mp3", "*.wav", "*.ogg", "*.flac", "*.m4a",
+    "*.ttf", "*.otf", "*.woff", "*.woff2", "*.eot",
+    "*.zip", "*.gz", "*.tgz", "*.bz2", "*.xz", "*.7z", "*.rar", "*.tar", "*.jar", "*.war", "*.nupkg",
+    "*.dll", "*.exe", "*.so", "*.dylib", "*.a", "*.lib", "*.o", "*.obj", "*.pdb", "*.class", "*.pyc",
+    "*.wasm", "*.bin", "*.dat", "*.pdf", "*.doc", "*.docx", "*.xls", "*.xlsx", "*.ppt", "*.pptx",
+    "*.onnx", "*.pt", "*.pth", "*.h5", "*.ckpt", "*.safetensors", "*.pkl", "*.npy", "*.npz",
+    "*.parquet", "*.sqlite", "*.sqlite3", "*.db", "*.mdb", "*.apk", "*.aab", "*.ipa", "*.dmg", "*.iso"
+  ]
+}

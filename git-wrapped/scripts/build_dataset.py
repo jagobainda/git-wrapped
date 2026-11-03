@@ -1,0 +1,677 @@
+#!/usr/bin/env python3
+"""build_dataset.py - turn raw git output into a deterministic, versioned dataset.json.
+
+  python build_dataset.py --config wrapped.config.json [--raw out/2026/raw] [--out out/2026/dataset.json]
+                          [--previous out/2025/dataset.json]
+
+No network, no git calls: it only reads the files written by collect.py. The schema is
+documented in references/dataset-schema.md. Same raw input -> byte-identical output.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import math
+import re
+import statistics
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import common as C  # noqa: E402
+
+CONVENTIONAL = re.compile(r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]*\))?!?: \S", re.I)
+CONV_PREFIX = re.compile(r"^\w+(\([^)]*\))?!?:\s*")
+FIX = re.compile(r"\b(fix|fixes|fixed|fixing|hotfix|bugfix|arregl\w*|corrig\w*|correg\w*|solucion\w*)\b", re.I)
+WORD = re.compile(r"[^\W\d_][\w'-]*", re.U)
+BOT = re.compile(r"\[bot\]|\bbot@|dependabot|renovate|github-actions|gitlab-bot|snyk-bot|semantic-release|greenkeeper", re.I)
+COAUTHOR = re.compile(r"^co-authored-by:\s*(.*?)\s*<([^>]*)>", re.I)
+
+
+def pct(a, b, nd=1):
+    return round(100.0 * a / b, nd) if b else 0.0
+
+
+def short(h):
+    return h[:8]
+
+
+# ----------------------------------------------------------------------------- lookups
+
+class Languages:
+    def __init__(self):
+        ref = C.load_ref("languages.json")["languages"]
+        self.ext, self.names, self.meta = {}, {}, {}
+        for lang, info in ref.items():
+            self.meta[lang] = {"type": info["type"], "color": info["color"]}
+            for e in info.get("ext", []):
+                self.ext[e.lower()] = lang
+            for n in info.get("filenames", []):
+                self.names[n] = lang
+        self.meta["Other"] = {"type": "other", "color": "#8b949e"}
+
+    def of(self, path: str) -> str:
+        base = path.rsplit("/", 1)[-1]
+        if base in self.names:
+            return self.names[base]
+        low = base.lower()
+        for i, ch in enumerate(low):
+            if ch == "." and low[i:] in self.ext:
+                return self.ext[low[i:]]
+        return "Other"
+
+
+class AIDetector:
+    def __init__(self, extra):
+        tools = C.load_ref("ai-patterns.json")["tools"] + list(extra or [])
+        self.tools = [(t["id"], t["label"], [(p["field"], re.compile(p["regex"])) for p in t["patterns"]]) for t in tools]
+        self.labels = {t[0]: t[1] for t in self.tools}
+
+    def detect(self, rec) -> list[str]:
+        authors = [f"{rec['name']} <{rec['email']}>", f"{rec['raw_name']} <{rec['raw_email']}>"]
+        hits = []
+        for tid, _label, pats in self.tools:
+            for field, rx in pats:
+                src = rec["trailers"] if field == "trailer" else authors if field == "author" else [rec["message"]]
+                if any(rx.search(s) for s in src):
+                    hits.append(tid)
+                    break
+        return hits
+
+    def is_ai_identity(self, name, email) -> bool:
+        fake = {"name": name, "email": email, "raw_name": name, "raw_email": email, "message": "",
+                "trailers": [f"Co-authored-by: {name} <{email}>"]}
+        return bool(self.detect(fake))
+
+
+# ----------------------------------------------------------------------------- parsing
+
+def parse_numstat(path: Path, wanted: set[str], pfilter: C.PathFilter):
+    """Return {hash: [(added, deleted, path, binary)]} for the wanted hashes (post-exclusion)."""
+    out = {}
+    if not path.exists():
+        return out
+    for rec in C.iter_file_records(path):
+        lines = rec.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
+        h = lines[0].strip()
+        if h not in wanted:
+            continue
+        files = out.setdefault(h, [])
+        for line in lines[1:]:
+            parts = line.split("\t", 2)
+            if len(parts) < 3:
+                continue
+            a, d, p = parts
+            fpath = C.resolve_rename(C.unquote_path(p.strip()))
+            if pfilter.excluded(fpath):
+                continue
+            binary = a == "-" or d == "-"
+            files.append((0 if binary else int(a), 0 if binary else int(d), fpath, binary))
+    return out
+
+
+def iso_to_utc(s: str) -> dt.datetime:
+    return dt.datetime.fromisoformat(s).astimezone(dt.timezone.utc)
+
+
+# ----------------------------------------------------------------------------- build
+
+def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
+    manifest = C.read_json(raw / "manifest.json")
+    period = cfg["period"]
+    identity = C.Identity(cfg["identity"]["emails"], cfg["identity"]["names"])
+    pfilter = C.PathFilter(cfg["exclude"]["paths"])
+    langs = Languages()
+    ai = AIDetector(cfg.get("ai_patterns_extra"))
+    stop = set(C.load_ref("stopwords.json")["words"])
+    enrich = C.read_json(raw / manifest["enrichment_file"]) if manifest.get("enrichment_file") and (raw / manifest["enrichment_file"]).exists() else {}
+    vis_map = {}
+    for plat in enrich.values():
+        vis_map.update((plat or {}).get("visibility") or {})
+    public_cfg = {p.lower() for p in cfg["privacy"].get("public_repos") or []}
+
+    checkouts = sorted(manifest["checkouts"], key=lambda c: (c["project"], c["path"].lower()))
+    projects: dict[str, dict] = {}
+    for c in checkouts:
+        if c["project"] in projects:
+            projects[c["project"]]["checkouts"] += 1
+            continue
+        full = f"{c['owner']}/{c['name']}" if c.get("owner") else c["name"]
+        if c["platform"] == "local":
+            vis = "private"
+        else:
+            vis = vis_map.get(full.lower(), "unknown")
+        if {c["name"].lower(), full.lower(), c["slug"].lower()} & public_cfg:
+            vis = "public"
+        projects[c["project"]] = {"id": c["slug"], "name": c["name"], "full_name": full, "platform": c["platform"],
+                                  "host": c.get("host"), "visibility": vis, "checkouts": 1}
+
+    # -- pass 1 records (dedup by hash, claim order = project, path)
+    seen: set[str] = set()
+    user: list[dict] = []
+    merges: list[dict] = []
+    others = defaultdict(lambda: defaultdict(int))          # person -> project -> commits
+    other_names = defaultdict(Counter)
+    coauthored_by_you = 0
+    dup_user = 0
+    numstat_files = {}
+    for c in checkouts:
+        proj = c["project"]
+        numstat_files.setdefault(proj, []).append(raw / c["numstat_file"])
+        mpath = raw / c["meta_file"]
+        if not mpath.exists():
+            continue
+        for rec in C.iter_file_records(mpath):
+            d = C.parse_meta_record(rec)
+            if not d or not C.in_period(d["author_date"], period):
+                continue
+            mine = C.is_user_commit(d, identity)
+            if d["hash"] in seen:
+                dup_user += mine
+                continue
+            seen.add(d["hash"])
+            if mine:
+                d["project"] = proj
+                (merges if len(d["parents"]) > 1 else user).append(d)
+                continue
+            if len(d["parents"]) > 1:
+                continue
+            key = d["email"].lower() or d["name"].lower()
+            if BOT.search(f"{d['name']} {d['email']}") or ai.is_ai_identity(d["name"], d["email"]):
+                continue
+            others[key][proj] += 1
+            other_names[key][d["name"]] += 1
+            for t in d["trailers"]:
+                m = COAUTHOR.match(t)
+                if m and identity.matches((m.group(1), m.group(2))):
+                    coauthored_by_you += 1
+                    break
+
+    user_hashes = {u["hash"] for u in user}
+    stats = {}
+    for proj, files in numstat_files.items():
+        want = {u["hash"] for u in user if u["project"] == proj}
+        for f in files:
+            stats.update(parse_numstat(f, want - stats.keys(), pfilter))
+    assert stats.keys() <= user_hashes
+
+    thr_lines = int(cfg["exclude"]["atypical_commit_lines"])
+    thr_files = int(cfg["exclude"]["atypical_commit_files"])
+    for u in user:
+        files = stats.get(u["hash"], [])
+        u["added"] = sum(f[0] for f in files)
+        u["deleted"] = sum(f[1] for f in files)
+        u["files"] = files
+        u["subject"] = u["message"].split("\n", 1)[0].strip()
+        u["date"] = u["author_date"][:10]
+        u["hour"] = int(u["author_date"][11:13])
+        u["weekday"] = dt.date.fromisoformat(u["date"]).weekday()
+        u["utc"] = iso_to_utc(u["author_date"])
+        u["ai"] = ai.detect(u)
+        reasons = []
+        if u["added"] + u["deleted"] > thr_lines:
+            reasons.append("lines")
+        if len(files) > thr_files:
+            reasons.append("files")
+        u["atypical"] = reasons
+    user.sort(key=lambda u: (u["utc"], u["hash"]))
+    normal = [u for u in user if not u["atypical"]]
+
+    ds = {
+        "schema_version": C.SCHEMA_VERSION,
+        "generator": {"name": "git-wrapped", "version": C.GENERATOR_VERSION},
+        "period": _period(period),
+        "profile": _profile(cfg, user, merges),
+        "sources": _sources(manifest, projects, user, dup_user, cfg),
+        "totals": _totals(user, merges, normal),
+        "calendar": _calendar(period, user, normal),
+        "time": _time(user),
+        "repos": _repos(projects, user, normal, langs),
+        "languages": _languages(normal, langs),
+        "files": _files(normal, projects),
+        "highlights": _highlights(user, normal, projects),
+        "messages": _messages(user, stop),
+        "collaboration": _collab(user, others, other_names, coauthored_by_you, identity, ai, projects),
+        "ai": _ai(user, normal, ai),
+        "enrichment": _enrichment(enrich, period),
+    }
+    ds["yoy"] = _yoy(ds, previous)
+    ds["insights"] = _insights(ds)
+    ds["warnings"] = list(manifest.get("warnings", []))
+    return ds
+
+
+def _period(p):
+    s, e = dt.date.fromisoformat(p["start"]), dt.date.fromisoformat(p["end"])
+    return {"start": p["start"], "end": p["end"], "label": p["label"], "days": (e - s).days + 1,
+            "time_basis": "author local time (commit offset)"}
+
+
+def _profile(cfg, user, merges):
+    names = Counter(u["name"] for u in user + merges)
+    name = cfg.get("display_name") or (sorted(names.items(), key=lambda kv: (-kv[1], kv[0]))[0][0] if names else "")
+    initials = "".join(w[0] for w in re.findall(r"[^\W\d_]+", name)[:2]).upper() or "?"
+    return {"display_name": name, "initials": initials, "identities": len(cfg["identity"]["emails"]) + len(cfg["identity"]["names"])}
+
+
+def _sources(manifest, projects, user, dup_user, cfg):
+    active = {u["project"] for u in user}
+    plats = defaultdict(lambda: {"repos": 0, "active": 0})
+    for key, p in projects.items():
+        plats[p["platform"]]["repos"] += 1
+        plats[p["platform"]]["active"] += key in active
+    return {
+        "checkouts_scanned": len(manifest["checkouts"]),
+        "repos_scanned": len(projects),
+        "duplicate_user_commits_skipped": dup_user,
+        "platforms": [{"id": k, "label": C.PLATFORM_LABELS.get(k, k), **v}
+                      for k, v in sorted(plats.items(), key=lambda kv: (-kv[1]["active"], -kv[1]["repos"], kv[0]))],
+        "exclusion_patterns": len(cfg["exclude"]["paths"]),
+        "atypical_threshold_lines": int(cfg["exclude"]["atypical_commit_lines"]),
+        "atypical_threshold_files": int(cfg["exclude"]["atypical_commit_files"]),
+    }
+
+
+def _totals(user, merges, normal):
+    files = {(u["project"], f[2]) for u in normal for f in u["files"]}
+    added = sum(u["added"] for u in normal)
+    deleted = sum(u["deleted"] for u in normal)
+    return {
+        "commits": len(user), "merges": len(merges), "lines_added": added, "lines_deleted": deleted,
+        "lines_net": added - deleted, "lines_changed": added + deleted, "files_touched": len(files),
+        "repos_active": len({u["project"] for u in user}), "active_days": len({u["date"] for u in user}),
+        "atypical_commits": len(user) - len(normal),
+        "atypical_lines_added": sum(u["added"] for u in user if u["atypical"]),
+        "atypical_lines_deleted": sum(u["deleted"] for u in user if u["atypical"]),
+        "avg_commits_per_active_day": round(len(user) / len({u["date"] for u in user}), 2) if user else 0.0,
+    }
+
+
+def _calendar(period, user, normal):
+    s, e = dt.date.fromisoformat(period["start"]), dt.date.fromisoformat(period["end"])
+    counts = Counter(u["date"] for u in user)
+    mx = max(counts.values()) if counts else 0
+    days, d = [], s
+    while d <= e:
+        k = d.isoformat()
+        c = counts.get(k, 0)
+        days.append({"date": k, "count": c, "level": 0 if c == 0 else min(4, math.ceil(4 * c / mx))})
+        d += dt.timedelta(days=1)
+    best = cur = None
+    gap_best = None
+    last_active = None
+    run_start, run_len = None, 0
+    for day in days:
+        if day["count"]:
+            if run_len == 0:
+                run_start = day["date"]
+            run_len += 1
+            if best is None or run_len > best["days"]:
+                best = {"days": run_len, "start": run_start, "end": day["date"]}
+            if last_active:
+                gap = (dt.date.fromisoformat(day["date"]) - dt.date.fromisoformat(last_active)).days - 1
+                if gap > 0 and (gap_best is None or gap > gap_best["days"]):
+                    gap_best = {"days": gap, "after": last_active, "before": day["date"]}
+            last_active = day["date"]
+        else:
+            run_len = 0
+    busiest = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0] if counts else None
+    months = []
+    m = dt.date(s.year, s.month, 1)
+    while m <= e:
+        key = m.strftime("%Y-%m")
+        mu = [u for u in user if u["date"].startswith(key)]
+        mn = [u for u in normal if u["date"].startswith(key)]
+        months.append({"month": key, "commits": len(mu), "active_days": len({u["date"] for u in mu}),
+                       "lines_added": sum(u["added"] for u in mn), "lines_deleted": sum(u["deleted"] for u in mn)})
+        m = dt.date(m.year + (m.month == 12), m.month % 12 + 1, 1)
+    bm = sorted(months, key=lambda x: (-x["commits"], x["month"]))[0] if months and user else None
+    return {
+        "days": days, "max_day_count": mx,
+        "level_rule": "level = ceil(4*count/max_day_count), 0 when count = 0",
+        "longest_streak": best or {"days": 0, "start": None, "end": None},
+        "longest_break": gap_best or {"days": 0, "after": None, "before": None},
+        "busiest_day": {"date": busiest[0], "count": busiest[1], "weekday": dt.date.fromisoformat(busiest[0]).weekday()} if busiest else None,
+        "busiest_month": {"month": bm["month"], "commits": bm["commits"]} if bm else None,
+        "months": months,
+        "active_days_pct": pct(len(counts), len(days)),
+    }
+
+
+def _time(user):
+    by_hour, by_wd = [0] * 24, [0] * 7
+    punch = [[0] * 24 for _ in range(7)]
+    for u in user:
+        by_hour[u["hour"]] += 1
+        by_wd[u["weekday"]] += 1
+        punch[u["weekday"]][u["hour"]] += 1
+    n = len(user)
+    night = sum(by_hour[0:6])
+    early = sum(by_hour[6:9])
+    weekend = by_wd[5] + by_wd[6]
+    peak_h = max(range(24), key=lambda h: (by_hour[h], -h)) if n else None
+    peak_wd = max(range(7), key=lambda w: (by_wd[w], -w)) if n else None
+    offsets = Counter(u["author_date"][19:] for u in user)
+    return {
+        "by_hour": by_hour, "by_weekday": by_wd, "weekday_order": "monday-first (0=Mon … 6=Sun)",
+        "punchcard": punch,
+        "night_commits": night, "night_pct": pct(night, n), "night_rule": "00:00-05:59 local",
+        "early_commits": early, "early_pct": pct(early, n), "early_rule": "06:00-08:59 local",
+        "weekend_commits": weekend, "weekend_pct": pct(weekend, n),
+        "peak_hour": peak_h, "peak_hour_commits": by_hour[peak_h] if n else 0,
+        "peak_weekday": peak_wd, "peak_weekday_commits": by_wd[peak_wd] if n else 0,
+        "utc_offsets": [{"offset": k, "commits": v} for k, v in sorted(offsets.items(), key=lambda kv: (-kv[1], kv[0]))],
+    }
+
+
+def _repos(projects, user, normal, langs):
+    rows = []
+    by = defaultdict(list)
+    for u in user:
+        by[u["project"]].append(u)
+    for key, us in by.items():
+        p = projects[key]
+        ns = [u for u in us if not u["atypical"]]
+        lang = Counter()
+        for u in ns:
+            for a, d, path, _b in u["files"]:
+                l = langs.of(path)
+                if langs.meta[l]["type"] in ("programming", "markup"):
+                    lang[l] += a + d
+        top_lang = sorted(lang.items(), key=lambda kv: (-kv[1], kv[0]))[0][0] if lang else None
+        rows.append({"id": p["id"], "name": p["name"], "full_name": p["full_name"], "platform": p["platform"],
+                     "visibility": p["visibility"], "commits": len(us),
+                     "lines_added": sum(u["added"] for u in ns), "lines_deleted": sum(u["deleted"] for u in ns),
+                     "active_days": len({u["date"] for u in us}), "first_commit": us[0]["date"], "last_commit": us[-1]["date"],
+                     "top_language": top_lang, "ai_commits": sum(1 for u in us if u["ai"])})
+    rows.sort(key=lambda r: (-r["commits"], -(r["lines_added"] + r["lines_deleted"]), r["full_name"].lower()))
+    total = len(user)
+    secret = 0
+    for r in rows:
+        r["share_pct"] = pct(r["commits"], total)
+        if r["visibility"] != "public":
+            secret += 1
+            r["anon_index"] = secret
+        else:
+            r["anon_index"] = None
+    return {"count": len(rows), "top": rows}
+
+
+def _languages(normal, langs):
+    agg = defaultdict(lambda: {"lines_added": 0, "lines_deleted": 0, "files": set(), "commits": set()})
+    for u in normal:
+        for a, d, path, _b in u["files"]:
+            l = langs.of(path)
+            g = agg[l]
+            g["lines_added"] += a
+            g["lines_deleted"] += d
+            g["files"].add((u["project"], path))
+            g["commits"].add(u["hash"])
+    rows = [{"name": l, "type": langs.meta[l]["type"], "color": langs.meta[l]["color"],
+             "lines_added": g["lines_added"], "lines_deleted": g["lines_deleted"],
+             "churn": g["lines_added"] + g["lines_deleted"], "files": len(g["files"]), "commits": len(g["commits"])}
+            for l, g in agg.items()]
+    rows.sort(key=lambda r: (-r["churn"], -r["commits"], r["name"]))
+    code = [r for r in rows if r["type"] in ("programming", "markup")]
+    tot = sum(r["churn"] for r in code)
+    for r in code:
+        r["share_pct"] = pct(r["churn"], tot)
+    other = [r for r in rows if r["type"] not in ("programming", "markup")]
+    return {"count": len(code), "top": code, "other_types": other,
+            "rule": "ranked by churn (added+deleted) over programming+markup files, atypical commits excluded"}
+
+
+def _files(normal, projects):
+    agg = defaultdict(lambda: {"commits": 0, "churn": 0})
+    for u in normal:
+        for a, d, path, _b in u["files"]:
+            g = agg[(u["project"], path)]
+            g["commits"] += 1
+            g["churn"] += a + d
+    rows = [{"repo": projects[k[0]]["name"], "repo_id": projects[k[0]]["id"], "path": k[1], **v} for k, v in agg.items()]
+    rows.sort(key=lambda r: (-r["commits"], -r["churn"], r["repo"], r["path"]))
+    return {"top": rows[:10]}
+
+
+def _commit_ref(u, projects, extra=()):
+    d = {"hash": short(u["hash"]), "repo": projects[u["project"]]["name"], "repo_id": projects[u["project"]]["id"],
+         "date": u["date"], "time": u["author_date"][11:16], "weekday": u["weekday"], "subject": u["subject"],
+         "lines_added": u["added"], "lines_deleted": u["deleted"], "files": len(u["files"])}
+    for k in extra:
+        d[k] = u[k]
+    return d
+
+
+def _highlights(user, normal, projects):
+    if not user:
+        return {"first_commit": None, "last_commit": None, "biggest_commit": None, "biggest_cleanup": None, "atypical_commits": []}
+    big = sorted(normal, key=lambda u: (-(u["added"] + u["deleted"]), u["utc"], u["hash"]))
+    clean = sorted([u for u in normal if u["deleted"] > 0], key=lambda u: (-u["deleted"], u["utc"], u["hash"]))
+    return {
+        "first_commit": _commit_ref(user[0], projects),
+        "last_commit": _commit_ref(user[-1], projects),
+        "biggest_commit": (_commit_ref(big[0], projects) | {"churn": big[0]["added"] + big[0]["deleted"]}) if big else None,
+        "biggest_cleanup": (_commit_ref(clean[0], projects) | {"net": clean[0]["added"] - clean[0]["deleted"]}) if clean else None,
+        "atypical_commits": [_commit_ref(u, projects) | {"reasons": u["atypical"]} for u in user if u["atypical"]],
+    }
+
+
+def _messages(user, stop):
+    n = len(user)
+    words = Counter()
+    conv_types = Counter()
+    fixes = 0
+    for u in user:
+        s = u["subject"]
+        m = CONVENTIONAL.match(s)
+        if m:
+            conv_types[m.group(1).lower()] += 1
+        if FIX.search(s):
+            fixes += 1
+        body = CONV_PREFIX.sub("", s, count=1) if m else s
+        for w in WORD.findall(body.lower()):
+            w = w.strip("'-")
+            if len(w) >= 3 and w not in stop:
+                words[w] += 1
+    by_len = sorted(user, key=lambda u: (len(u["subject"]), u["utc"], u["hash"]))
+    pick = lambda u: {"subject": u["subject"], "length": len(u["subject"]), "hash": short(u["hash"]), "date": u["date"]}
+    conv = sum(conv_types.values())
+    return {
+        "total": n,
+        "top_words": [{"word": w, "count": c} for w, c in sorted(words.items(), key=lambda kv: (-kv[1], kv[0]))[:15]],
+        "fix_commits": fixes, "fix_pct": pct(fixes, n),
+        "conventional_commits": conv, "conventional_pct": pct(conv, n),
+        "conventional_types": [{"type": t, "count": c} for t, c in sorted(conv_types.items(), key=lambda kv: (-kv[1], kv[0]))],
+        "shortest": pick(by_len[0]) if n else None,
+        "longest": pick(sorted(user, key=lambda u: (-len(u["subject"]), u["utc"], u["hash"]))[0]) if n else None,
+        "avg_subject_length": round(statistics.mean(len(u["subject"]) for u in user), 1) if n else 0.0,
+        "with_body": sum(1 for u in user if "\n" in u["message"].strip()),
+    }
+
+
+def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects):
+    co = Counter()
+    co_names = defaultdict(Counter)
+    for u in user:
+        seen = set()
+        for t in u["trailers"]:
+            m = COAUTHOR.match(t)
+            if not m:
+                continue
+            name, email = m.group(1).strip(), m.group(2).strip().lower()
+            if identity.matches((name, email)) or ai.is_ai_identity(name, email) or BOT.search(f"{name} {email}"):
+                continue
+            key = email or name.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            co[key] += 1
+            co_names[key][name] += 1
+    best_name = lambda cnt: sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+    coauthors = [{"name": best_name(co_names[k]), "commits": c} for k, c in co.items()]
+    coauthors.sort(key=lambda r: (-r["commits"], r["name"].lower()))
+    mine = {u["project"] for u in user}
+    shared = []
+    for key, per in others.items():
+        common = [p for p in per if p in mine]
+        if common:
+            shared.append({"name": best_name(other_names[key]), "shared_repos": len(common),
+                           "their_commits": sum(per[p] for p in common),
+                           "repos": sorted(projects[p]["name"] for p in common)})
+    shared.sort(key=lambda r: (-r["shared_repos"], -r["their_commits"], r["name"].lower()))
+    co_commits = sum(1 for u in user if any(COAUTHOR.match(t) for t in u["trailers"]))
+    return {"coauthors": coauthors[:10], "coauthor_count": len(coauthors),
+            "commits_with_coauthors": co_commits, "coauthored_by_you": coauthored_by_you,
+            "shared_repo_people": shared[:10], "people_count": len(shared),
+            "solo_repos": sum(1 for p in mine if not any(p in per for per in others.values()))}
+
+
+def _ai(user, normal, ai):
+    n = len(user)
+    assisted = [u for u in user if u["ai"]]
+    by_tool = Counter(t for u in assisted for t in u["ai"])
+    churn_all = sum(u["added"] + u["deleted"] for u in normal)
+    churn_ai = sum(u["added"] + u["deleted"] for u in normal if u["ai"])
+    months = Counter(u["date"][:7] for u in assisted)
+    return {
+        "assisted_commits": len(assisted), "assisted_pct": pct(len(assisted), n),
+        "assisted_lines": churn_ai, "assisted_lines_pct": pct(churn_ai, churn_all),
+        "by_tool": [{"id": t, "label": ai.labels.get(t, t), "commits": c}
+                    for t, c in sorted(by_tool.items(), key=lambda kv: (-kv[1], kv[0]))],
+        "by_month": [{"month": k, "commits": v} for k, v in sorted(months.items())],
+        "first_assisted": _first(assisted),
+        "rule": "commit matches any pattern in references/ai-patterns.json (+ ai_patterns_extra)",
+    }
+
+
+def _first(us):
+    return {"date": us[0]["date"], "hash": short(us[0]["hash"]), "tools": us[0]["ai"]} if us else None
+
+
+def _enrichment(enrich, period):
+    if not enrich:
+        return None
+    out = {}
+    for plat, d in sorted(enrich.items()):
+        if not d or not d.get("available"):
+            out[plat] = {"available": False, "reason": (d or {}).get("reason")}
+            continue
+        inp = lambda s: bool(s) and period["start"] <= s[:10] <= period["end"]
+        prs = [p for p in d.get("prs", []) if inp((p.get("pullRequest") or p).get("createdAt"))]
+        prs = [(p.get("pullRequest") or p) for p in prs]
+        merged = [p for p in prs if p.get("mergedAt")]
+        hours = sorted((iso_to_utc(p["mergedAt"].replace("Z", "+00:00")) - iso_to_utc(p["createdAt"].replace("Z", "+00:00"))).total_seconds() / 3600 for p in merged)
+        reviews = [r for r in d.get("reviews", []) if inp(r.get("occurredAt"))]
+        issues = [i for i in d.get("issues", []) if inp((i.get("issue") or i).get("createdAt"))]
+        row = {"available": True, "prs_opened": len(prs), "prs_merged": len(merged), "reviews": len(reviews),
+               "issues_opened": len(issues),
+               "avg_hours_to_merge": round(statistics.mean(hours), 1) if hours else None,
+               "median_hours_to_merge": round(statistics.median(hours), 1) if hours else None}
+        if d.get("totals"):
+            row["restricted_contributions"] = sum(t.get("restrictedContributionsCount", 0) for t in d["totals"])
+        out[plat] = row
+    return out
+
+
+YOY_KEYS = [("commits", "totals.commits"), ("lines_added", "totals.lines_added"), ("lines_deleted", "totals.lines_deleted"),
+            ("active_days", "totals.active_days"), ("repos_active", "totals.repos_active"),
+            ("longest_streak", "calendar.longest_streak.days"), ("night_pct", "time.night_pct"),
+            ("weekend_pct", "time.weekend_pct"), ("ai_assisted_pct", "ai.assisted_pct"),
+            ("conventional_pct", "messages.conventional_pct")]
+
+
+def get_path(d, path):
+    for part in re.findall(r"[^.\[\]]+|\[\d+\]", path):
+        if part.startswith("["):
+            idx = int(part[1:-1])
+            if not isinstance(d, list) or idx >= len(d):
+                return None
+            d = d[idx]
+        else:
+            if not isinstance(d, dict) or part not in d:
+                return None
+            d = d[part]
+    return d
+
+
+def _yoy(ds, prev):
+    if not prev:
+        return None
+    deltas = {}
+    for key, path in YOY_KEYS:
+        a, b = get_path(prev, path), get_path(ds, path)
+        if a is None or b is None:
+            continue
+        deltas[key] = {"previous": a, "current": b, "delta": round(b - a, 1),
+                       "pct": round(100.0 * (b - a) / a, 1) if a else None}
+    pl = (get_path(prev, "languages.top[0].name"), get_path(ds, "languages.top[0].name"))
+    return {"previous_label": prev["period"]["label"], "previous_schema": prev.get("schema_version"),
+            "deltas": deltas, "top_language": {"previous": pl[0], "current": pl[1]}}
+
+
+INSIGHTS = [
+    # id, ref, baseline (value/baseline = score); heuristics documented in dataset-schema.md
+    ("night_owl", "time.night_pct", 10), ("early_bird", "time.early_pct", 15),
+    ("weekend_warrior", "time.weekend_pct", 15), ("streak", "calendar.longest_streak.days", 7),
+    ("consistency", "calendar.active_days_pct", 40), ("ai_assisted", "ai.assisted_pct", 20),
+    ("polyglot", "languages.count", 4), ("conventional", "messages.conventional_pct", 50),
+    ("fixer", "messages.fix_pct", 25), ("focus", "repos.top[0].share_pct", 60),
+    ("explorer", "totals.repos_active", 5), ("big_commit", "highlights.biggest_commit.churn", 1000),
+    ("social", "collaboration.coauthor_count", 2), ("team_player", "collaboration.people_count", 5),
+    ("long_break", "calendar.longest_break.days", 21),
+]
+
+
+def _insights(ds):
+    rows = []
+    for iid, ref, base in INSIGHTS:
+        v = get_path(ds, ref)
+        if isinstance(v, (int, float)) and v > 0:
+            rows.append({"id": iid, "ref": ref, "value": v, "baseline": base, "score": round(v / base, 2)})
+    busiest, avg = get_path(ds, "calendar.busiest_day.count"), ds["totals"]["avg_commits_per_active_day"]
+    if busiest and avg:
+        rows.append({"id": "marathon_day", "ref": "calendar.busiest_day.count", "value": busiest,
+                     "baseline": round(avg * 3, 2), "score": round(busiest / (avg * 3), 2)})
+    t = ds["totals"]
+    if t["lines_added"]:
+        r = round(100.0 * t["lines_deleted"] / t["lines_added"], 1)
+        rows.append({"id": "cleaner", "ref": "totals.lines_deleted", "value": r, "baseline": 60, "score": round(r / 60, 2)})
+    if ds.get("yoy"):
+        for key in ("commits", "active_days", "ai_assisted_pct", "night_pct"):
+            dd = ds["yoy"]["deltas"].get(key)
+            if dd and dd.get("pct") is not None:
+                rows.append({"id": f"yoy_{key}", "ref": f"yoy.deltas.{key}.pct", "value": dd["pct"],
+                             "baseline": 25, "score": round(abs(dd["pct"]) / 25, 2)})
+    rows.sort(key=lambda r: (-r["score"], r["id"]))
+    return rows
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", default="wrapped.config.json")
+    ap.add_argument("--raw")
+    ap.add_argument("--out")
+    ap.add_argument("--previous", help="previous dataset.json for year-over-year (default: <output_dir>/<year-1>/dataset.json)")
+    a = ap.parse_args()
+    cfg = C.load_config(a.config)
+    base = Path(a.config).resolve().parent
+    od = C.out_dir(cfg, base)
+    raw = Path(a.raw) if a.raw else od / "raw"
+    out = Path(a.out) if a.out else od / "dataset.json"
+    prev = None
+    prev_path = Path(a.previous) if a.previous else None
+    label = cfg["period"]["label"]
+    if not prev_path and re.fullmatch(r"\d{4}", label):
+        cand = od.parent / str(int(label) - 1) / "dataset.json"
+        prev_path = cand if cand.exists() else None
+    if prev_path and prev_path.exists():
+        prev = C.read_json(prev_path)
+    ds = build(cfg, raw, prev)
+    C.write_json(out, ds)
+    print(f"dataset -> {out}  commits={ds['totals']['commits']} repos={ds['totals']['repos_active']} "
+          f"days={ds['totals']['active_days']} schema={ds['schema_version']}")
+
+
+if __name__ == "__main__":
+    main()

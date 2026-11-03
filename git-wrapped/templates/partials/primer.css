@@ -1,0 +1,70 @@
+/* Primer-inspired tokens shared by every template (system fonts only, no network). */
+:root {
+  --bg: #ffffff; --bg-subtle: #f6f8fa; --bg-inset: #f6f8fa; --bg-emphasis: #eaeef2;
+  --border: #d0d7de; --border-muted: #d8dee4;
+  --fg: #1f2328; --fg-muted: #656d76; --fg-subtle: #6e7781; --fg-on-emphasis: #ffffff;
+  --accent: #0969da; --accent-subtle: #ddf4ff; --success: #1a7f37; --success-subtle: #dafbe1;
+  --attention: #9a6700; --attention-subtle: #fff8c5; --danger: #d1242f; --danger-subtle: #ffebe9;
+  --done: #8250df; --done-subtle: #fbefff; --sponsors: #bf3989; --severe: #bc4c00;
+  --hm-0: #ebedf0; --hm-1: #9be9a8; --hm-2: #40c463; --hm-3: #30a14e; --hm-4: #216e39;
+  --shadow: 0 1px 0 rgba(31,35,40,.04), 0 8px 24px rgba(140,149,159,.2);
+  --glow: radial-gradient(1200px 600px at 85% -10%, rgba(9,105,218,.10), transparent 60%),
+          radial-gradient(900px 500px at -10% 110%, rgba(26,127,55,.10), transparent 60%);
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #0d1117; --bg-subtle: #161b22; --bg-inset: #010409; --bg-emphasis: #21262d;
+  --border: #30363d; --border-muted: #21262d;
+  --fg: #e6edf3; --fg-muted: #8d96a0; --fg-subtle: #6e7681; --fg-on-emphasis: #ffffff;
+  --accent: #4493f8; --accent-subtle: rgba(56,139,253,.15); --success: #3fb950; --success-subtle: rgba(46,160,67,.15);
+  --attention: #d29922; --attention-subtle: rgba(187,128,9,.15); --danger: #f85149; --danger-subtle: rgba(248,81,73,.15);
+  --done: #a371f7; --done-subtle: rgba(163,113,247,.15); --sponsors: #db61a2; --severe: #db6d28;
+  --hm-0: #161b22; --hm-1: #0e4429; --hm-2: #006d32; --hm-3: #26a641; --hm-4: #39d353;
+  --shadow: 0 0 0 1px #30363d, 0 16px 32px rgba(1,4,9,.85);
+  --glow: radial-gradient(1200px 600px at 85% -10%, rgba(56,139,253,.16), transparent 60%),
+          radial-gradient(900px 500px at -10% 110%, rgba(46,160,67,.16), transparent 60%);
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] {
+    --bg: #0d1117; --bg-subtle: #161b22; --bg-inset: #010409; --bg-emphasis: #21262d;
+    --border: #30363d; --border-muted: #21262d;
+    --fg: #e6edf3; --fg-muted: #8d96a0; --fg-subtle: #6e7681;
+    --accent: #4493f8; --accent-subtle: rgba(56,139,253,.15); --success: #3fb950; --success-subtle: rgba(46,160,67,.15);
+    --attention: #d29922; --attention-subtle: rgba(187,128,9,.15); --danger: #f85149; --danger-subtle: rgba(248,81,73,.15);
+    --done: #a371f7; --done-subtle: rgba(163,113,247,.15); --sponsors: #db61a2; --severe: #db6d28;
+    --hm-0: #161b22; --hm-1: #0e4429; --hm-2: #006d32; --hm-3: #26a641; --hm-4: #39d353;
+    --shadow: 0 0 0 1px #30363d, 0 16px 32px rgba(1,4,9,.85);
+    --glow: radial-gradient(1200px 600px at 85% -10%, rgba(56,139,253,.16), transparent 60%),
+            radial-gradient(900px 500px at -10% 110%, rgba(46,160,67,.16), transparent 60%);
+    color-scheme: dark;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+.mono { font-family: var(--mono); }
+.muted { color: var(--fg-muted); }
+.ico { width: 1em; height: 1em; display: inline-block; vertical-align: -0.125em; flex: none; }
+.hm .l0 { fill: var(--hm-0); } .hm .l1 { fill: var(--hm-1); } .hm .l2 { fill: var(--hm-2); }
+.hm .l3 { fill: var(--hm-3); } .hm .l4 { fill: var(--hm-4); }
+.hm rect { shape-rendering: geometricPrecision; }
+.hm rect.l0 { stroke: rgba(27,31,35,.06); stroke-width: 1; }
+:root[data-theme="dark"] .hm rect.l0 { stroke: rgba(255,255,255,.04); }
+.hm text, .chart text { fill: var(--fg-muted); font-family: var(--font); }
+.chart .bar { fill: var(--success); }
+.chart .bar.dim { fill: var(--hm-2); opacity: .55; }
+.chart .bar.peak { fill: var(--hm-4); }
+.chart .grid { stroke: var(--border-muted); stroke-width: 1; }
+.chart .dot { fill: var(--success); }
+.badge { display: inline-flex; align-items: center; gap: .4em; border: 1px solid var(--border); border-radius: 2em;
+  padding: .2em .75em; font-size: .85em; font-weight: 500; color: var(--fg-muted); background: var(--bg-subtle); white-space: nowrap; }
+.badge .ico { color: var(--fg); }
+.langbar { display: flex; height: 10px; border-radius: 6px; overflow: hidden; gap: 2px; background: var(--bg-emphasis); }
+.langbar span { display: block; height: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: .35em 1.1em; margin: .75em 0 0; padding: 0; list-style: none; }
+.legend li { display: inline-flex; align-items: center; gap: .45em; font-size: .9em; }
+.legend i { width: .7em; height: .7em; border-radius: 50%; display: inline-block; }
+.legend b { font-weight: 600; } .legend em { font-style: normal; color: var(--fg-muted); }

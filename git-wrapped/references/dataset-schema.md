@@ -1,0 +1,98 @@
+# `dataset.json`: schema 1.0.0
+
+Lo genera `build_dataset.py` a partir de `raw/`. Es determinista: con el mismo `raw/` y la misma config sale idéntico byte a byte (no lleva marcas de tiempo ni rutas absolutas). Los porcentajes se redondean a 1 decimal y los empates se deshacen por fecha y luego por nombre o hash.
+
+**Versionado (semver):** un campo nuevo sube el *minor*; renombrar o cambiar el significado de un campo sube el *major*. `render.py` y la comparativa año contra año leen `schema_version`.
+
+## Definiciones comunes
+
+- **Commit del usuario:** su autor (con mailmap o crudo) casa con `identity.emails` (sin distinguir mayúsculas) o con `identity.names`.
+- **Periodo:** fecha **local** del autor (`%aI`, con el offset de cada commit) dentro de `[start, end]`. Las horas y los días de la semana usan también la hora local del commit.
+- **commits:** commits del usuario que no son merge. Los merges (más de un padre) se cuentan solo en `totals.merges`.
+- **Deduplicación:** cada hash cuenta una vez. Se asigna al primer checkout en orden (proyecto, ruta). Los clones del mismo remoto forman un único proyecto.
+- **Líneas:** `--numstat -M` después de las exclusiones. Los binarios suman 0. Los **commits atípicos** (más de `atypical_commit_lines` líneas cambiadas o más de `atypical_commit_files` ficheros) cuentan como commit, pero quedan fuera de líneas, lenguajes, ficheros y "commit más grande".
+- **churn** = añadidas + borradas.
+
+## Campos
+
+| Ruta | Tipo | Significado |
+|---|---|---|
+| `schema_version`, `generator` | str, obj | versión del esquema y del generador |
+| `period.{start,end,label,days,time_basis}` | | periodo analizado |
+| `profile.{display_name,initials,identities}` | | nombre para las tarjetas |
+| `sources.checkouts_scanned` / `repos_scanned` | int | carpetas Git / proyectos únicos |
+| `sources.duplicate_user_commits_skipped` | int | commits propios vistos en más de un checkout |
+| `sources.platforms[]` | `{id,label,repos,active}` | plataformas detectadas por el remoto (`github`, `gitlab`, `bitbucket`, `azure`, `gitea`, `codeberg`, `other`, `local`) |
+| `sources.exclusion_patterns`, `atypical_threshold_lines/files` | int | parámetros aplicados |
+| `totals.commits`, `merges` | int | |
+| `totals.lines_added/deleted/net/changed` | int | sin atípicos |
+| `totals.files_touched` | int | pares (proyecto, ruta) únicos, sin atípicos |
+| `totals.repos_active`, `active_days` | int | |
+| `totals.atypical_commits`, `atypical_lines_added/deleted` | int | |
+| `totals.avg_commits_per_active_day` | float | |
+| `calendar.days[]` | `{date,count,level}` | un elemento por día del periodo; `level` 0–4 = `ceil(4*count/max)` |
+| `calendar.max_day_count` | int | |
+| `calendar.longest_streak` | `{days,start,end}` | días consecutivos con commits |
+| `calendar.longest_break` | `{days,after,before}` | mayor hueco entre dos días activos |
+| `calendar.busiest_day` | `{date,count,weekday}` | `weekday` 0 = lunes |
+| `calendar.busiest_month` | `{month,commits}` | `month` = `AAAA-MM` |
+| `calendar.months[]` | `{month,commits,active_days,lines_added,lines_deleted}` | |
+| `calendar.active_days_pct` | float | días activos / días del periodo |
+| `time.by_hour[24]`, `by_weekday[7]`, `punchcard[7][24]` | int[] | lunes primero |
+| `time.night_commits/pct` | | 00:00–05:59 |
+| `time.early_commits/pct` | | 06:00–08:59 |
+| `time.weekend_commits/pct` | | sábado y domingo |
+| `time.peak_hour(_commits)`, `peak_weekday(_commits)` | int | en empate gana el menor |
+| `time.utc_offsets[]` | `{offset,commits}` | zonas horarias usadas |
+| `repos.count`, `repos.top[]` | | todos los proyectos activos, por commits |
+| `repos.top[].{id,name,full_name,platform,visibility,commits,lines_added,lines_deleted,active_days,first_commit,last_commit,top_language,ai_commits,share_pct,anon_index}` | | `anon_index` = N de "Proyecto secreto #N" (null si es público) |
+| `languages.count`, `languages.top[]` | | solo programming+markup, ordenados por churn |
+| `languages.top[].{name,type,color,lines_added,lines_deleted,churn,files,commits,share_pct}` | | |
+| `languages.other_types[]` | | data/prose/other (JSON, YAML, Markdown…) |
+| `files.top[]` (10) | `{repo,repo_id,path,commits,churn}` | |
+| `highlights.first_commit/last_commit` | commit-ref | por instante UTC |
+| `highlights.biggest_commit` | commit-ref + `churn` | |
+| `highlights.biggest_cleanup` | commit-ref + `net` | más líneas borradas |
+| `highlights.atypical_commits[]` | commit-ref + `reasons` | |
+| *commit-ref* | `{hash(8),repo,repo_id,date,time,weekday,subject,lines_added,lines_deleted,files}` | |
+| `messages.top_words[]` (15) | `{word,count}` | sin stopwords ni prefijo convencional |
+| `messages.fix_commits/pct` | | asunto con fix/hotfix/arregl…/corrig… |
+| `messages.conventional_commits/pct`, `conventional_types[]` | | `tipo(scope)!: …` con tipos estándar |
+| `messages.shortest/longest` | `{subject,length,hash,date}` | |
+| `messages.avg_subject_length`, `with_body` | | |
+| `collaboration.coauthors[]` | `{name,commits}` | trailers `Co-authored-by` de tus commits (sin IA ni bots) |
+| `collaboration.coauthor_count`, `commits_with_coauthors` | int | el segundo incluye co-autores IA |
+| `collaboration.coauthored_by_you` | int | commits ajenos que te citan como co-autor |
+| `collaboration.shared_repo_people[]` | `{name,shared_repos,their_commits,repos[]}` | personas activas en tus repos durante el periodo (sin bots) |
+| `collaboration.people_count`, `solo_repos` | int | |
+| `ai.assisted_commits/pct`, `assisted_lines/assisted_lines_pct` | | commits que casan con `ai-patterns.json` |
+| `ai.by_tool[]` | `{id,label,commits}` | |
+| `ai.by_month[]`, `ai.first_assisted` | | |
+| `enrichment` | null \| `{github|gitlab|azure: {available,prs_opened,prs_merged,reviews,issues_opened,avg_hours_to_merge,median_hours_to_merge,restricted_contributions?}}` | |
+| `yoy` | null \| `{previous_label,previous_schema,deltas{commits,lines_added,lines_deleted,active_days,repos_active,longest_streak,night_pct,weekend_pct,ai_assisted_pct,conventional_pct: {previous,current,delta,pct}},top_language{previous,current}}` | |
+| `insights[]` | `{id,ref,value,baseline,score}` | ver abajo |
+| `warnings[]` | str | repos omitidos, errores de git |
+
+## `insights`: qué historias destacan
+
+Es una lista **heurística y determinista** para ayudar a elegir historias. `score = valor / baseline`: por encima de 1 destaca, y la lista va ordenada de mayor a menor. Las baselines representan a un desarrollador típico:
+
+| id | ref | baseline |
+|---|---|---|
+| night_owl | time.night_pct | 10 % |
+| early_bird | time.early_pct | 15 % |
+| weekend_warrior | time.weekend_pct | 15 % |
+| streak | calendar.longest_streak.days | 7 días |
+| consistency | calendar.active_days_pct | 40 % |
+| ai_assisted | ai.assisted_pct | 20 % |
+| polyglot | languages.count | 4 |
+| conventional | messages.conventional_pct | 50 % |
+| fixer | messages.fix_pct | 25 % |
+| focus | repos.top[0].share_pct | 60 % |
+| explorer | totals.repos_active | 5 |
+| big_commit | highlights.biggest_commit.churn | 1000 líneas |
+| social / team_player | collaboration.coauthor_count / people_count | 2 / 5 |
+| long_break | calendar.longest_break.days | 21 días |
+| marathon_day | calendar.busiest_day.count | 3 × media por día activo |
+| cleaner | borradas/añadidas | 60 % |
+| yoy_* | yoy.deltas.*.pct (valor absoluto) | 25 % |

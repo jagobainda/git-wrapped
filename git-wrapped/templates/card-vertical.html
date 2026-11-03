@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="{{meta.lang}}" data-theme="{{meta.theme}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1080, height=1920">
+<title>{{d.profile.display_name}} · {{d.period.label}} {{t.wrapped}}</title>
+<style>
+{{> primer.css}}
+html, body { width: 1080px; height: 1920px; overflow: hidden; }
+body { background: var(--bg); background-image: var(--glow); }
+.card { position: relative; width: 1080px; height: 1920px; padding: 68px 72px 56px; display: flex; flex-direction: column; gap: 22px; }
+.card > * { flex-shrink: 0; }
+.top { display: flex; align-items: center; justify-content: space-between; }
+.brand { display: flex; align-items: center; gap: 14px; font: 600 28px var(--mono); color: var(--fg-muted); }
+.brand > .ico { width: 44px; height: 44px; color: var(--success); }
+.badges { display: flex; gap: 10px; font-size: 22px; }
+.hero .kicker { font-size: 30px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--fg-muted); }
+.hero .year { font-size: 196px; line-height: .86; font-weight: 800; letter-spacing: -.045em; margin: 14px 0 0 -8px;
+  background: linear-gradient(120deg, var(--hm-4) 10%, var(--success) 45%, var(--accent) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero .year small { font-size: 64px; letter-spacing: -.02em; font-weight: 700; margin-left: 18px; color: var(--fg); -webkit-text-fill-color: var(--fg); }
+.who { display: flex; align-items: center; gap: 22px; margin-top: 22px; }
+.avatar { width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center; font-size: 36px; font-weight: 700;
+  color: var(--fg-on-emphasis); background: linear-gradient(135deg, var(--success), var(--accent)); box-shadow: 0 0 0 4px var(--bg), 0 0 0 6px var(--border); }
+.who b { display: block; font-size: 42px; line-height: 1.1; }
+.who div span { font-size: 26px; color: var(--fg-muted); }
+.tagline { font-size: 44px; line-height: 1.22; font-weight: 600; letter-spacing: -.01em; margin: 0;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.box { border: 2px solid var(--border); border-radius: 24px; background: var(--bg-subtle); padding: 26px 30px; }
+.box.hmbox { background: var(--bg); }
+.box-head { display: flex; justify-content: space-between; align-items: center; font-size: 24px; color: var(--fg-muted); margin-bottom: 16px; }
+.box-head b { color: var(--fg); font-weight: 600; font-size: 26px; display: inline-flex; gap: 12px; align-items: center; }
+.hm-wrap svg.hm { width: 100%; height: auto; display: block; }
+.hm-legend { display: inline-flex; align-items: center; gap: 6px; font-size: 20px; }
+.hm-legend svg { width: 18px; height: 18px; }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.tile { border: 2px solid var(--border); border-radius: 22px; background: var(--bg-subtle); padding: 20px 24px 22px; display: grid; grid-template-columns: auto 1fr; column-gap: 12px; align-items: center; }
+.tile .ico { width: 30px; height: 30px; color: var(--fg-muted); grid-row: 1; }
+.tile b { grid-column: 1 / -1; grid-row: 2; font-size: 58px; line-height: 1; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; margin-top: 12px; }
+.tile span { grid-row: 1; font-size: 23px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile.hl { background: var(--success-subtle); border-color: color-mix(in srgb, var(--success) 45%, transparent); }
+.tile.hl .ico, .tile.hl b { color: var(--success); }
+.tile.ai { background: var(--done-subtle); border-color: color-mix(in srgb, var(--done) 40%, transparent); }
+.tile.ai .ico, .tile.ai b { color: var(--done); }
+.langs .langbar { height: 18px; border-radius: 10px; }
+.langs .legend { font-size: 24px; gap: 10px 28px; margin-top: 16px; }
+.langs .legend i { width: 16px; height: 16px; }
+.stories { display: flex; flex-direction: column; gap: 14px; }
+.cstory { display: grid; grid-template-columns: 76px 1fr auto; gap: 24px; align-items: center; border: 2px solid var(--border);
+  border-radius: 22px; padding: 20px 28px; background: var(--bg-subtle); }
+.cstory-ico { width: 76px; height: 76px; padding: 18px; border-radius: 50%; background: var(--accent-subtle); color: var(--accent); }
+.cstory:nth-child(2) .cstory-ico { background: var(--done-subtle); color: var(--done); }
+.cstory:nth-child(3) .cstory-ico { background: var(--attention-subtle); color: var(--attention); }
+.cstory h3 { margin: 0; font-size: 30px; line-height: 1.2; }
+.cstory p { margin: 4px 0 0; font-size: 22px; line-height: 1.35; color: var(--fg-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cstory-stat { text-align: right; }
+.cstory-stat b { display: block; font-size: 44px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cstory-stat span { font-size: 19px; color: var(--fg-muted); }
+.foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; font-size: 22px; color: var(--fg-muted); }
+.foot .mono { color: var(--fg); }
+.add { color: var(--success); } .del { color: var(--danger); }
+</style>
+</head>
+<body>
+<main class="card">
+  <header class="top">
+    <div class="brand">{{{icon.mark}}}git-wrapped</div>
+    <div class="badges">{{{frag.platform_badges}}}</div>
+  </header>
+
+  <section class="hero">
+    <div class="kicker">{{t.year_in_code}}</div>
+    <div class="year">{{d.period.label}}<small>{{t.wrapped}}</small></div>
+    <div class="who">
+      <div class="avatar">{{d.profile.initials}}</div>
+      <div><b>{{d.profile.display_name}}</b><span>{{meta.period_text}}</span></div>
+    </div>
+  </section>
+
+  <p class="tagline">{{n.tagline}}</p>
+
+  <section class="tiles">
+    <div class="tile hl">{{{icon.commit}}}<b>{{d.totals.commits}}</b><span>{{t.commits}}</span></div>
+    <div class="tile">{{{icon.calendar}}}<b>{{d.totals.active_days}}</b><span>{{t.active_days}}</span></div>
+    <div class="tile">{{{icon.flame}}}<b>{{d.calendar.longest_streak.days}}</b><span>{{t.longest_streak}}</span></div>
+    <div class="tile">{{{icon.repo}}}<b>{{d.totals.repos_active}}</b><span>{{t.repos_active}}</span></div>
+    <div class="tile">{{{icon.code}}}<b class="add">+{{d.totals.lines_added}}</b><span>{{t.lines_added}}</span></div>
+    <div class="tile ai">{{{icon.sparkle}}}<b>{{d.ai.assisted_pct}}</b><span>{{t.ai_assisted}}</span></div>
+  </section>
+
+  <section class="box hmbox">
+    <div class="box-head"><b>{{{icon.calendar}}}{{t.contributions}}</b>{{{frag.heatmap_legend}}}</div>
+    <div class="hm-wrap">{{{frag.heatmap:cell=13,gap=3,font=17,radius=3}}}</div>
+  </section>
+
+  <section class="box langs">
+    <div class="box-head"><b>{{{icon.code}}}{{t.languages_title}}</b><span>{{d.languages.count}} {{t.languages_count}}</span></div>
+    {{{frag.langbar:k=5}}}
+    {{{frag.lang_legend:k=5}}}
+  </section>
+
+  <section class="stories">{{{frag.card_stories:kind=card-vertical}}}</section>
+
+  <footer class="foot">
+    <span>{{t.generated_by}}</span>
+    <span>{{{icon.trophy}}} <span class="mono">{{meta.top_repo}}</span></span>
+  </footer>
+</main>
+</body>
+</html>

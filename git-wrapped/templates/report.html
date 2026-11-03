@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="{{meta.lang}}" data-theme="{{meta.theme}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{d.profile.display_name}} · {{d.period.label}} {{t.wrapped}}</title>
+<style>
+{{> primer.css}}
+body { background: var(--bg); background-image: var(--glow); background-attachment: fixed; font-size: 14px; line-height: 1.5; }
+.wrap { max-width: 1012px; margin: 0 auto; padding: 0 16px 64px; }
+a { color: var(--accent); text-decoration: none; }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--border-muted); }
+.brand { display: flex; align-items: center; gap: 8px; font: 600 14px var(--mono); color: var(--fg-muted); }
+.brand > .ico { width: 24px; height: 24px; color: var(--success); }
+.toggle { appearance: none; border: 1px solid var(--border); background: var(--bg-subtle); color: var(--fg); border-radius: 6px;
+  padding: 5px 12px; font: 500 12px var(--font); cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.toggle:hover { background: var(--bg-emphasis); }
+.toggle .ico { width: 14px; height: 14px; }
+.masthead { display: grid; grid-template-columns: auto 1fr; gap: 24px; align-items: center; padding: 40px 0 8px; }
+.avatar { width: 112px; height: 112px; border-radius: 50%; display: grid; place-items: center; font-size: 42px; font-weight: 700; color: #fff;
+  background: linear-gradient(135deg, var(--success), var(--accent)); box-shadow: 0 0 0 4px var(--bg), 0 0 0 5px var(--border); }
+.kicker { font-size: 12px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--fg-muted); }
+h1.title { font-size: 40px; line-height: 1.12; letter-spacing: -.02em; margin: 6px 0 8px; }
+.year-pill { display: inline-block; font-weight: 800; background: linear-gradient(120deg, var(--hm-4), var(--success) 45%, var(--accent));
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+.byline { color: var(--fg-muted); display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.byline b { color: var(--fg); }
+.badges { display: inline-flex; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.intro { font-size: 18px; line-height: 1.55; max-width: 760px; margin: 24px 0 8px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 10px; margin: 24px 0; }
+.tile { border: 1px solid var(--border); border-radius: 12px; background: var(--bg-subtle); padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+.tile .ico { width: 16px; height: 16px; color: var(--fg-muted); }
+.tile b { font-size: 26px; line-height: 1.15; letter-spacing: -.01em; font-variant-numeric: tabular-nums; margin-top: 6px; }
+.tile span { color: var(--fg-muted); font-size: 12px; }
+.tile.hl { background: var(--success-subtle); border-color: color-mix(in srgb, var(--success) 40%, transparent); }
+.tile.hl b, .tile.hl .ico { color: var(--success); }
+.add { color: var(--success); } .del { color: var(--danger); }
+h2.sec { font-size: 20px; margin: 40px 0 12px; display: flex; align-items: center; gap: 10px; }
+h2.sec .ico { width: 20px; height: 20px; color: var(--fg-muted); }
+.stories { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+.story { position: relative; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-subtle); padding: 18px 18px 16px; overflow: hidden; }
+.story::after { content: ""; position: absolute; inset: auto -40px -60px auto; width: 160px; height: 160px; border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 14%, transparent), transparent); }
+.story-ico { width: 36px; height: 36px; padding: 8px; border-radius: 50%; background: var(--accent-subtle); color: var(--accent); }
+.story:nth-child(3n+2) .story-ico { background: var(--done-subtle); color: var(--done); }
+.story:nth-child(3n) .story-ico { background: var(--attention-subtle); color: var(--attention); }
+.story-stat { float: right; text-align: right; }
+.story-stat b { display: block; font-size: 24px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.story-stat span { font-size: 12px; color: var(--fg-muted); }
+.story h3 { font-size: 16px; margin: 14px 0 4px; }
+.story p { margin: 0; color: var(--fg-muted); }
+.Box { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); margin-bottom: 16px; overflow: hidden; }
+.Box-header { background: var(--bg-subtle); border-bottom: 1px solid var(--border); padding: 12px 16px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.Box-header h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.Box-header p { margin: 0; color: var(--fg-muted); }
+.Box-body { padding: 16px; }
+.lede { margin: 0 0 14px; color: var(--fg-muted); }
+.lede b { color: var(--fg); }
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.hm-full svg.hm { display: block; min-width: 680px; width: 100%; height: auto; }
+.hm-legend { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--fg-muted); }
+.hm-legend svg { width: 10px; height: 10px; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0; border-top: 1px solid var(--border-muted); margin-top: 16px; }
+.fact { padding: 12px 4px 0; }
+.fact b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+.fact span { color: var(--fg-muted); font-size: 12px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.grid2 > div { min-width: 0; }
+h4.mini { font-size: 12px; font-weight: 600; color: var(--fg-muted); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--border); border-radius: 2em; padding: 2px 10px; font-size: 12px; background: var(--bg-subtle); }
+.chip em { font-style: normal; color: var(--fg-muted); margin-left: 6px; }
+.chip.strong { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: var(--accent-subtle); }
+.table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.table th { text-align: left; font-weight: 600; color: var(--fg-muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.table td { padding: 8px; border-bottom: 1px solid var(--border-muted); vertical-align: middle; }
+.table tr:last-child td { border-bottom: 0; }
+.table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.table th.num { text-align: right; }
+.repo-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--accent); }
+.repo-name .ico { color: var(--fg-muted); }
+.share { min-width: 140px; white-space: nowrap; }
+.sharebar { display: inline-block; width: 70px; height: 6px; border-radius: 4px; background: var(--bg-emphasis); vertical-align: middle; margin-right: 8px; overflow: hidden; }
+.sharebar span { display: block; height: 100%; background: var(--success); }
+.dot-c { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: -1px; }
+.moments { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.moment { border: 1px solid var(--border-muted); border-radius: 10px; padding: 12px 14px; background: var(--bg-subtle); min-width: 0; }
+.moment h4 { margin: 0 0 6px; font-size: 12px; color: var(--fg-muted); display: flex; gap: 6px; align-items: center; text-transform: uppercase; letter-spacing: .05em; }
+.moment .subject { margin: 0 0 6px; font-weight: 600; overflow-wrap: anywhere; }
+.moment .meta { margin: 0; color: var(--fg-muted); font-size: 12px; }
+.words { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
+.word { font-weight: 600; } .word em { font-style: normal; font-size: 11px; color: var(--fg-muted); margin-left: 3px; font-weight: 400; }
+.quote { border-left: 3px solid var(--border); padding: 2px 0 2px 12px; margin: 8px 0; overflow-wrap: anywhere; }
+.quote small { display: block; color: var(--fg-muted); }
+.people { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.people li { display: flex; gap: 10px; align-items: center; }
+.people .avatar { width: 32px; height: 32px; font-size: 12px; box-shadow: none; background: hsl(var(--h) 55% 45%); }
+.people b { display: block; } .people em { font-style: normal; color: var(--fg-muted); font-size: 12px; }
+.ai-row { display: grid; grid-template-columns: auto 1fr; gap: 24px; align-items: center; }
+.tools { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.tools li { display: grid; grid-template-columns: 170px 1fr 40px; gap: 10px; align-items: center; }
+.tools li > span:first-child { display: inline-flex; gap: 6px; align-items: center; }
+.tools .ico { color: var(--done); }
+.toolbar { height: 8px; border-radius: 4px; background: var(--bg-emphasis); overflow: hidden; }
+.toolbar span { display: block; height: 100%; background: var(--done); }
+h3.sub { font-size: 13px; margin: 0 0 8px; }
+.tiles.small { margin: 0 0 12px; } .tiles.small b { font-size: 20px; }
+.hidden { display: none !important; }
+footer.method { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--border-muted); color: var(--fg-muted); font-size: 12px; }
+footer.method p { margin: 4px 0; }
+@media (max-width: 760px) {
+  .masthead { grid-template-columns: 1fr; text-align: left; }
+  .avatar { width: 72px; height: 72px; font-size: 28px; }
+  h1.title { font-size: 28px; }
+  .grid2, .ai-row { grid-template-columns: 1fr; }
+  .tools li { grid-template-columns: 120px 1fr 32px; }
+  .intro { font-size: 16px; }
+}
+@media print { .toggle { display: none; } body { background-image: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="brand">{{{icon.mark}}}git-wrapped</div>
+    <button class="toggle" type="button" id="theme-toggle" aria-label="{{t.theme_toggle}}">{{{icon.sun}}}<span id="theme-label">auto</span></button>
+  </div>
+
+  <header class="masthead">
+    <div class="avatar" aria-hidden="true">{{d.profile.initials}}</div>
+    <div>
+      <div class="kicker">{{t.year_in_code}} · <span class="year-pill">{{d.period.label}} {{t.wrapped}}</span></div>
+      <h1 class="title">{{n.title}}</h1>
+      <div class="byline"><b>{{d.profile.display_name}}</b><span>{{meta.period_text}}</span><span class="badges">{{{frag.platform_badges}}}</span></div>
+    </div>
+  </header>
+
+  <p class="intro">{{n.intro}}</p>
+
+  <section class="tiles">
+    <div class="tile hl">{{{icon.commit}}}<b>{{d.totals.commits}}</b><span>{{t.commits}}</span></div>
+    <div class="tile">{{{icon.plus}}}<b class="add">+{{d.totals.lines_added}}</b><span>{{t.lines_added}}</span></div>
+    <div class="tile">{{{icon.minus}}}<b class="del">&minus;{{d.totals.lines_deleted}}</b><span>{{t.lines_deleted}}</span></div>
+    <div class="tile">{{{icon.file}}}<b>{{d.totals.files_touched}}</b><span>{{t.files_touched}}</span></div>
+    <div class="tile">{{{icon.repo}}}<b>{{d.totals.repos_active}}</b><span>{{t.repos_active}}</span></div>
+    <div class="tile">{{{icon.calendar}}}<b>{{d.totals.active_days}}</b><span>{{t.active_days}}</span></div>
+    <div class="tile">{{{icon.merge}}}<b>{{d.totals.merges}}</b><span>{{t.merges}}</span></div>
+  </section>
+
+  <h2 class="sec">{{{icon.star}}}{{t.stories_title}}</h2>
+  <section class="stories">{{{frag.stories}}}</section>
+
+  <h2 class="sec">{{{icon.calendar}}}{{t.contributions}}</h2>
+  <section class="Box">
+    <div class="Box-header"><h3>{{n.sections.calendar.headline}}</h3>{{{frag.heatmap_legend}}}</div>
+    <div class="Box-body">
+      <p class="lede">{{n.sections.calendar.text}}</p>
+      <div class="scroll hm-full">{{{frag.heatmap:cell=11,gap=3,font=10,radius=2}}}</div>
+      <div class="facts">
+        <div class="fact"><b>{{d.calendar.longest_streak.days}} {{t.days}}</b><span>{{t.longest_streak}}</span></div>
+        <div class="fact"><b>{{meta.busiest_day}}</b><span>{{t.busiest_day}} · {{d.calendar.busiest_day.count}} {{t.commits}}</span></div>
+        <div class="fact"><b>{{meta.busiest_month}}</b><span>{{t.busiest_month}} · {{d.calendar.busiest_month.commits}} {{t.commits}}</span></div>
+        <div class="fact"><b>{{d.calendar.longest_break.days}} {{t.days}}</b><span>{{t.longest_break}}</span></div>
+        <div class="fact"><b>{{d.calendar.active_days_pct}}</b><span>{{t.active_days}}</span></div>
+      </div>
+    </div>
+  </section>
+  <section class="Box">
+    <div class="Box-header"><h3>{{t.by_month}}</h3><p>{{t.busiest_month}}: {{meta.busiest_month}}</p></div>
+    <div class="Box-body">{{{frag.months_chart:w=960,h=170}}}</div>
+  </section>
+
+  <h2 class="sec">{{{icon.clock}}}{{t.time_title}}</h2>
+  <section class="Box">
+    <div class="Box-header"><h3>{{n.sections.time.headline}}</h3><p>{{n.sections.time.text}}</p></div>
+    <div class="Box-body">
+      <div class="chips" style="margin-bottom:16px">
+        <span class="chip strong">{{{icon.moon}}} {{t.night}}<em>{{d.time.night_pct}}</em></span>
+        <span class="chip">{{{icon.coffee}}} {{t.weekend}}<em>{{d.time.weekend_pct}}</em></span>
+        <span class="chip">{{{icon.sun}}} {{t.early}}<em>{{d.time.early_pct}}</em></span>
+        <span class="chip">{{{icon.clock}}} {{t.peak_hour}}<em>{{meta.peak_hour}}</em></span>
+        <span class="chip">{{{icon.calendar}}} {{t.peak_weekday}}<em>{{meta.peak_weekday}}</em></span>
+      </div>
+      <div class="grid2">
+        <div><h4 class="mini">{{t.by_hour}}</h4>{{{frag.hours_chart:w=480,h=150}}}</div>
+        <div><h4 class="mini">{{t.by_weekday}}</h4>{{{frag.weekday_chart:w=480,h=150}}}</div>
+      </div>
+      <h4 class="mini" style="margin-top:16px">{{t.punchcard}}</h4>
+      <div class="scroll">{{{frag.punchcard:w=960,h=230}}}</div>
+    </div>
+  </section>
+
+  <h2 class="sec">{{{icon.repo}}}{{t.repos_title}}</h2>
+  <section class="Box">
+    <div class="Box-header"><h3>{{n.sections.repos.headline}}</h3><p>{{n.sections.repos.text}}</p></div>
+    <div class="scroll"><table class="table">
+      <thead><tr><th>{{t.repo}}</th><th class="num">{{t.commits}}</th><th class="num">+</th><th class="num">&minus;</th><th>{{t.top_language}}</th><th>{{t.share}}</th></tr></thead>
+      <tbody>{{{frag.repos_table}}}</tbody>
+    </table></div>
+  </section>
+
+  <h2 class="sec">{{{icon.code}}}{{t.languages_title}}</h2>
+  <section class="Box">
+    <div class="Box-header"><h3>{{n.sections.languages.headline}}</h3><p>{{n.sections.languages.text}}</p></div>
+    <div class="Box-body">
+      {{{frag.langbar:k=8}}}
+      {{{frag.lang_legend:k=8}}}
+      <div class="scroll" style="margin-top:12px"><table class="table">
+        <thead><tr><th>{{t.languages_title}}</th><th class="num">{{t.commits}}</th><th class="num">+</th><th class="num">&minus;</th><th class="num">{{t.files_touched}}</th><th class="num">{{t.share}}</th></tr></thead>
+        <tbody>{{{frag.lang_table}}}</tbody>
+      </table></div>
+    </div>
+  </section>
+  <section class="Box">
+    <div class="Box-header"><h3>{{t.files_title}}</h3></div>
+    <div class="scroll"><table class="table">
+      <thead><tr><th>{{t.file}}</th><th>{{t.repo}}</th><th class="num">{{t.commits}}</th><th class="num">{{t.churn}}</th></tr></thead>
+      <tbody>{{{frag.files_table}}}</tbody>
+    </table></div>
+  </section>
+
+  <h2 class="sec">{{{icon.trophy}}}{{t.highlights_title}}</h2>
+  <section class="Box">
+    <div class="Box-header"><h3>{{n.sections.highlights.headline}}</h3><p>{{n.sections.highlights.text}}</p></div>
+    <div class="Box-body"><div class="moments">{{{frag.moments}}}</div></div>
+  </section>
+
+  <h2 class="sec">{{{icon.message}}}{{t.messages_title}}</h2>
+  <section class="Box">
+    <div class="Box-header"><h3>{{n.sections.messages.headline}}</h3><p>{{n.sections.messages.text}}</p></div>
+    <div class="Box-body grid2">
+      <div>
+        <h4 class="mini">{{t.top_words}}</h4>
+        {{{frag.words}}}
+        <h4 class="mini" style="margin-top:18px">{{t.conventional}} · {{d.messages.conventional_pct}}</h4>
+        {{{frag.conv_types}}}
+        <p class="lede" style="margin-top:14px"><b>{{d.messages.fix_commits}}</b> {{t.fix_commits}} ({{d.messages.fix_pct}}) · {{t.avg_length}} <b>{{d.messages.avg_subject_length}}</b> {{t.chars}}</p>
+      </div>
+      <div>
+        <h4 class="mini">{{t.shortest}}</h4>
+        <div class="quote mono">{{d.messages.shortest.subject}}<small>{{d.messages.shortest.length}} {{t.chars}} · {{d.messages.shortest.hash}}</small></div>
+        <h4 class="mini" style="margin-top:14px">{{t.longest}}</h4>
+        <div class="quote mono">{{d.messages.longest.subject}}<small>{{d.messages.longest.length}} {{t.chars}} · {{d.messages.longest.hash}}</small></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="{{meta.hide.collab}}">
+    <h2 class="sec">{{{icon.people}}}{{t.collab_title}}</h2>
+    <section class="Box">
+      <div class="Box-header"><h3>{{n.sections.collaboration.headline}}</h3><p>{{n.sections.collaboration.text}}</p></div>
+      <div class="Box-body">
+        <div class="tiles small">
+          <div class="tile">{{{icon.people}}}<b>{{d.collaboration.people_count}}</b><span>{{t.people}} · {{t.shared_repos}}</span></div>
+          <div class="tile">{{{icon.commit}}}<b>{{d.collaboration.commits_with_coauthors}}</b><span>{{t.with_coauthors}}</span></div>
+          <div class="tile">{{{icon.branch}}}<b>{{d.collaboration.coauthored_by_you}}</b><span>{{t.coauthored_by_you}}</span></div>
+          <div class="tile">{{{icon.repo}}}<b>{{d.collaboration.solo_repos}}</b><span>{{t.solo_repos}}</span></div>
+        </div>
+        <div class="grid2">
+          <div><h4 class="mini">{{t.coauthors}}</h4>{{{frag.coauthors}}}</div>
+          <div><h4 class="mini">{{t.shared_repos}}</h4>{{{frag.shared_people}}}</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="{{meta.hide.ai}}">
+    <h2 class="sec">{{{icon.sparkle}}}{{t.ai_title}}</h2>
+    <section class="Box">
+      <div class="Box-header"><h3>{{n.sections.ai.headline}}</h3><p>{{n.sections.ai.text}}</p></div>
+      <div class="Box-body ai-row">
+        {{{frag.ai_donut:size=150}}}
+        <div>
+          <p class="lede"><b>{{d.ai.assisted_commits}}</b> {{t.commits}} {{t.ai_assisted}} · <b>{{d.ai.assisted_lines_pct}}</b> {{t.ai_lines}} · {{t.ai_first}}: <b>{{d.ai.first_assisted.date|date}}</b></p>
+          <h4 class="mini">{{t.ai_by_tool}}</h4>
+          {{{frag.ai_tools}}}
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="{{meta.hide.yoy}}">
+    <h2 class="sec">{{{icon.chart}}}{{meta.yoy_title}}</h2>
+    <section class="Box">
+      <div class="Box-header"><h3>{{n.sections.yoy.headline}}</h3><p>{{n.sections.yoy.text}}</p></div>
+      <div class="scroll"><table class="table">
+        <thead><tr><th>{{t.metric}}</th><th class="num">{{t.previous}}</th><th class="num">{{t.current}}</th><th class="num">{{t.change}}</th></tr></thead>
+        <tbody>{{{frag.yoy_rows}}}</tbody>
+      </table></div>
+    </section>
+  </div>
+
+  <div class="{{meta.hide.enrichment}}">
+    <h2 class="sec">{{{icon.pr}}}{{t.enrichment_title}}</h2>
+    <section class="Box">
+      <div class="Box-header"><h3>{{n.sections.enrichment.headline}}</h3><p>{{n.sections.enrichment.text}}</p></div>
+      <div class="Box-body">{{{frag.enrichment}}}</div>
+    </section>
+  </div>
+
+  <h2 class="sec">{{{icon.zap}}}{{t.atypical_title}}</h2>
+  <section class="Box"><div class="Box-body scroll">{{{frag.atypical}}}</div></section>
+
+  <footer class="method">
+    <p><b>{{t.methodology}}.</b> {{meta.method_text}}</p>
+    <p>{{d.sources.repos_scanned}} {{t.repos_scanned}} ({{d.sources.checkouts_scanned}} checkouts) · schema {{d.schema_version}} · {{t.generated_by}}</p>
+  </footer>
+</div>
+<script>
+(function () {
+  var root = document.documentElement, label = document.getElementById("theme-label");
+  var order = ["auto", "dark", "light"];
+  function apply(t) { root.setAttribute("data-theme", t); label.textContent = t; }
+  try { var saved = localStorage.getItem("git-wrapped-theme"); if (saved) apply(saved); else apply(root.getAttribute("data-theme")); }
+  catch (e) { apply(root.getAttribute("data-theme")); }
+  document.getElementById("theme-toggle").addEventListener("click", function () {
+    var next = order[(order.indexOf(root.getAttribute("data-theme")) + 1) % order.length];
+    apply(next);
+    try { localStorage.setItem("git-wrapped-theme", next); } catch (e) {}
+  });
+})();
+</script>
+</body>
+</html>
