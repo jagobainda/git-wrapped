@@ -1,4 +1,4 @@
-# `dataset.json`: schema 1.0.0
+# `dataset.json`: schema 1.1.0
 
 Lo genera `build_dataset.py` a partir de `raw/`. Es determinista: con el mismo `raw/` y la misma config sale idéntico byte a byte (no lleva marcas de tiempo ni rutas absolutas). Los porcentajes se redondean a 1 decimal y los empates se deshacen por fecha y luego por nombre o hash.
 
@@ -6,7 +6,8 @@ Lo genera `build_dataset.py` a partir de `raw/`. Es determinista: con el mismo `
 
 ## Definiciones comunes
 
-- **Commit del usuario:** su autor (con mailmap o crudo) casa con `identity.emails` (sin distinguir mayúsculas) o con `identity.names`.
+- **Commit del usuario:** su autor (con mailmap o crudo) casa con `identity.emails` (más los `identity_extra_emails` que GitHub vincula a la cuenta, sin distinguir mayúsculas) o con `identity.names`.
+- **Commits remotos:** con el enriquecimiento de GitHub, los commits de la rama por defecto que GitHub atribuye al usuario y que ningún checkout local tiene se leen por API y entran como un checkout más (`raw/gh-*.log`). Su hora local se calcula con la zona horaria del equipo, porque la API no da el desplazamiento del commit.
 - **Periodo:** fecha **local** del autor (`%aI`, con el offset de cada commit) dentro de `[start, end]`. Las horas y los días de la semana usan también la hora local del commit.
 - **commits:** commits del usuario que no son merge. Los merges (más de un padre) se cuentan solo en `totals.merges`.
 - **Deduplicación:** cada hash cuenta una vez. Se asigna al primer checkout en orden (proyecto, ruta). Los clones del mismo remoto forman un único proyecto.
@@ -20,7 +21,9 @@ Lo genera `build_dataset.py` a partir de `raw/`. Es determinista: con el mismo `
 | `schema_version`, `generator` | str, obj | versión del esquema y del generador |
 | `period.{start,end,label,days,time_basis}` | | periodo analizado |
 | `profile.{display_name,initials,identities}` | | nombre para las tarjetas |
-| `sources.checkouts_scanned` / `repos_scanned` | int | carpetas Git / proyectos únicos |
+| `profile.{login,avatar_file,avatar_url}` | str \| null | login de GitHub; foto en `raw/<avatar_file>` (las tarjetas la incrustan); `avatar_url` solo si viene de una URL |
+| `sources.checkouts_scanned` / `repos_scanned` | int | carpetas Git locales / proyectos únicos (locales y remotos) |
+| `sources.remote_commits`, `remote_only_repos` | int | commits del usuario leídos de GitHub por no estar en local / proyectos que solo existen en GitHub |
 | `sources.duplicate_user_commits_skipped` | int | commits propios vistos en más de un checkout |
 | `sources.platforms[]` | `{id,label,repos,active}` | plataformas detectadas por el remoto (`github`, `gitlab`, `bitbucket`, `azure`, `gitea`, `codeberg`, `other`, `local`) |
 | `sources.exclusion_patterns`, `atypical_threshold_lines/files` | int | parámetros aplicados |
@@ -65,17 +68,18 @@ Lo genera `build_dataset.py` a partir de `raw/`. Es determinista: con el mismo `
 | `collaboration.coauthored_by_you` | int | commits ajenos que te citan como co-autor |
 | `collaboration.shared_repo_people[]` | `{name,shared_repos,their_commits,repos[]}` | personas activas en tus repos durante el periodo (sin bots) |
 | `collaboration.people_count`, `solo_repos` | int | |
+| `ai.enabled` | bool | `show_ai` de la config; si es `false`, las plantillas ocultan la IA y la narrativa no puede citarla |
 | `ai.assisted_commits/pct`, `assisted_lines/assisted_lines_pct` | | commits que casan con `ai-patterns.json` |
 | `ai.by_tool[]` | `{id,label,commits}` | |
 | `ai.by_month[]`, `ai.first_assisted` | | |
-| `enrichment` | null \| `{github|gitlab|azure: {available,prs_opened,prs_merged,reviews,issues_opened,avg_hours_to_merge,median_hours_to_merge,restricted_contributions?}}` | |
+| `enrichment` | null \| `{github|gitlab|azure: {available,prs_opened,prs_merged,reviews,issues_opened,avg_hours_to_merge,median_hours_to_merge,restricted_contributions?,commit_contributions?,contributions_total?}}` | `contributions_total` = total del calendario del perfil de GitHub (commits, PRs, reviews, issues, repos creados y contribuciones privadas) |
 | `yoy` | null \| `{previous_label,previous_schema,deltas{commits,lines_added,lines_deleted,active_days,repos_active,longest_streak,night_pct,weekend_pct,ai_assisted_pct,conventional_pct: {previous,current,delta,pct}},top_language{previous,current}}` | |
 | `insights[]` | `{id,ref,value,baseline,score}` | ver abajo |
-| `warnings[]` | str | repos omitidos, errores de git |
+| `warnings[]` | str | repos omitidos, errores de git y `looks automated: …` (repo con ≥ 20 commits tuyos y ≥ 90 % con el mismo asunto al enmascarar los dígitos) |
 
 ## `insights`: qué historias destacan
 
-Es una lista **heurística y determinista** para ayudar a elegir historias. `score = valor / baseline`: por encima de 1 destaca, y la lista va ordenada de mayor a menor. Las baselines representan a un desarrollador típico:
+Es una lista **heurística y determinista** para ayudar a elegir historias. Con `ai.enabled = false` no incluye `ai_assisted` ni `yoy_ai_assisted_pct`. `score = valor / baseline`: por encima de 1 destaca, y la lista va ordenada de mayor a menor. Las baselines representan a un desarrollador típico:
 
 | id | ref | baseline |
 |---|---|---|

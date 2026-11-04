@@ -12,6 +12,7 @@ from templates/. Placeholder syntax is documented in references/templates.md.
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
 import hashlib
 import html
@@ -155,10 +156,22 @@ def iter_blocks(narr: dict):
         yield f"sections.{k}", s
 
 
+def _ai_hidden(ds: dict) -> bool:
+    return not (ds.get("ai") or {}).get("enabled", True)
+
+
+def _ai_paths(block: dict) -> list[str]:
+    """Dataset paths under `ai.` used by a narrative block (refs, placeholders, stat)."""
+    paths = list(block.get("refs") or []) + [(block.get("stat") or {}).get("ref") or ""]
+    paths += [m.group(1) for k in ("text", "headline") for m in NPH.finditer(block.get(k) or "")]
+    return sorted({p for p in paths if p.startswith("ai.")})
+
+
 def check_narrative(narr: dict, ds: dict, fmt: Fmt, dataset_bytes: bytes, private_names: list[str]):
     errors, warnings = [], []
     if not isinstance(narr, dict):
         return ["narrative.json must be an object"], []
+    ai_off = _ai_hidden(ds)
     for req in ("title", "tagline", "intro", "stories"):
         if req not in narr:
             errors.append(f"missing '{req}'")
@@ -174,6 +187,8 @@ def check_narrative(narr: dict, ds: dict, fmt: Fmt, dataset_bytes: bytes, privat
     for sec in (narr.get("sections") or {}):
         if sec not in NARRATIVE_SECTIONS:
             warnings.append(f"sections.{sec}: unknown section (ignored)")
+        elif sec == "ai" and ai_off:
+            warnings.append("sections.ai: the AI section is disabled (show_ai=false); this text is not shown")
     for cid in (narr.get("cards") or {}).get("stories", []):
         if cid not in ids:
             errors.append(f"cards.stories: unknown story id '{cid}'")
@@ -181,6 +196,10 @@ def check_narrative(narr: dict, ds: dict, fmt: Fmt, dataset_bytes: bytes, privat
         if not isinstance(block, dict):
             errors.append(f"{name}: must be an object with text/refs")
             continue
+        if name == "sections.ai" and ai_off:
+            continue
+        for r in _ai_paths(block) if ai_off else []:
+            errors.append(f"{name}: '{r}' is about AI, but the AI section is disabled (show_ai=false); do not mention AI")
         refs = block.get("refs") or []
         if not refs:
             errors.append(f"{name}: 'refs' must list the dataset fields the text is based on")
@@ -268,8 +287,25 @@ def esc(s) -> str:
 
 
 class Frags:
-    def __init__(self, ds, narr, fmt: Fmt, strings, icons):
-        self.ds, self.n, self.f, self.s, self.icons = ds, narr, fmt, strings, icons
+    def __init__(self, ds, narr, fmt: Fmt, strings, icons, avatar_uri=None):
+        self.ds, self.n, self.f, self.s, self.icons, self.avatar_uri = ds, narr, fmt, strings, icons, avatar_uri
+
+    # ---------------------------------------------------------------- profile
+    def avatar(self):
+        if self.avatar_uri:
+            return f'<span class="avatar"><img src="{self.avatar_uri}" alt=""></span>'
+        return f'<span class="avatar">{esc(self.ds["profile"]["initials"])}</span>'
+
+    def ai_tile(self, layout="stack", alt="repos_active"):
+        """AI tile when the AI section is shown; otherwise the `alt` total (repos_active, files_touched)."""
+        if not _ai_hidden(self.ds):
+            cls, icon, value, label = "tile ai", "sparkle", self.f.pct(self.ds["ai"]["assisted_pct"]), self.s["ai_assisted"]
+        else:
+            cls, icon, label = "tile", {"repos_active": "repo", "files_touched": "file"}[alt], self.s[alt]
+            value = self.f.int(self.ds["totals"][alt])
+        if layout == "stack":
+            return f'<div class="{cls}">{self.icon(icon)}<b>{esc(value)}</b><span>{esc(label)}</span></div>'
+        return f'<div class="{cls}"><span class="lab">{self.icon(icon)}{esc(label)}</span><b>{esc(value)}</b></div>'
 
     def icon(self, name, cls="ico"):
         body = self.icons.get(name) or self.icons["star"]
@@ -512,7 +548,8 @@ class Frags:
             if not d.get("available"):
                 continue
             label = C.PLATFORM_LABELS.get(plat, plat)
-            items = [("pr", d["prs_opened"], self.s["prs_opened"]), ("merge", d["prs_merged"], self.s["prs_merged"]),
+            items = [("pulse", d["contributions_total"], self.s["contributions_total"])] if d.get("contributions_total") is not None else []
+            items += [("pr", d["prs_opened"], self.s["prs_opened"]), ("merge", d["prs_merged"], self.s["prs_merged"]),
                      ("eye", d["reviews"], self.s["reviews"]), ("issue", d["issues_opened"], self.s["issues_opened"])]
             tiles = "".join(f'<div class="tile">{self.icon(i)}<b>{self.f.int(v)}</b><span>{esc(t)}</span></div>' for i, v, t in items)
             if d.get("avg_hours_to_merge") is not None:
@@ -665,6 +702,17 @@ class MdFrags:
         return "\n".join(f"- **{p['name']}** · {p['shared_repos']} repo{'s' if p['shared_repos'] != 1 else ''} · "
                          f"{p['their_commits']} {cw(p['their_commits'])}" for p in rows)
 
+    def avatar(self):
+        url = self.ds["profile"].get("avatar_url")
+        return f'<img src="{url}" width="88" height="88" alt="">' if url else ""
+
+    def ai_section(self):
+        if _ai_hidden(self.ds):
+            return ""
+        a = self.ds["ai"]
+        return (f"## \U0001f916 {self.s['ai_title']}\n\n{self._sec('ai')}\n\n**{self.f.pct(a['assisted_pct'])}** {self.s['commits']} "
+                f"{self.s['ai_assisted']} \u00b7 **{self.f.pct(a['assisted_lines_pct'])}** {self.s['ai_lines']}\n\n{self.ai_pie()}")
+
     def ai_pie(self):
         a = self.ds["ai"]
         if not a["assisted_commits"]:
@@ -693,12 +741,13 @@ class MdFrags:
         rows = []
         for plat, d in e.items():
             if d.get("available"):
-                rows.append(f"| {C.PLATFORM_LABELS.get(plat, plat)} | {d['prs_opened']} | {d['prs_merged']} | {d['reviews']} | {d['issues_opened']} | "
+                total = self.f.int(d["contributions_total"]) if d.get("contributions_total") is not None else "\u2014"
+                rows.append(f"| {C.PLATFORM_LABELS.get(plat, plat)} | {total} | {d['prs_opened']} | {d['prs_merged']} | {d['reviews']} | {d['issues_opened']} | "
                             f"{self.f.hours(d['avg_hours_to_merge']) if d.get('avg_hours_to_merge') is not None else '—'} |")
         if not rows:
             return ""
-        return (f"| | {self.s['prs_opened']} | {self.s['prs_merged']} | {self.s['reviews']} | {self.s['issues_opened']} | {self.s['avg_merge']} |\n"
-                "|---|--:|--:|--:|--:|--:|\n" + "\n".join(rows))
+        return (f"| | {self.s['contributions_total']} | {self.s['prs_opened']} | {self.s['prs_merged']} | {self.s['reviews']} | {self.s['issues_opened']} | {self.s['avg_merge']} |\n"
+                "|---|--:|--:|--:|--:|--:|--:|\n" + "\n".join(rows))
 
     def atypical(self):
         rows = self.ds["highlights"]["atypical_commits"]
@@ -839,6 +888,13 @@ def find_browser() -> str | None:
     return None
 
 
+def data_uri(path: Path) -> str | None:
+    mime = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}.get(path.suffix.lower())
+    if not mime or not path.exists():
+        return None
+    return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+
+
 def png_size(path: Path):
     with open(path, "rb") as f:
         head = f.read(24)
@@ -926,7 +982,7 @@ def main():
                                              .replace("{thr}", fmt.int(ds["sources"]["atypical_threshold_lines"])),
         "hide": {"yoy": "" if y else "hidden",
                  "enrichment": "" if any(v.get("available") for v in (ds.get("enrichment") or {}).values()) else "hidden",
-                 "ai": "" if ds["ai"]["assisted_commits"] else "hidden",
+                 "ai": "" if ds["ai"]["assisted_commits"] and not _ai_hidden(ds) else "hidden",
                  "collab": "" if (ds["collaboration"]["coauthors"] or ds["collaboration"]["shared_repo_people"]) else "hidden"},
         "busiest_month": fmt.month(ds["calendar"]["busiest_month"]["month"]) if ds["calendar"]["busiest_month"] else strings["no_data"],
         "busiest_day": fmt.date(ds["calendar"]["busiest_day"]["date"]) if ds["calendar"]["busiest_day"] else strings["no_data"],
@@ -937,14 +993,15 @@ def main():
         "net_sign": "+" if ds["totals"]["lines_net"] >= 0 else "\u2212",
     }
     od.mkdir(parents=True, exist_ok=True)
+    avatar_uri = data_uri(od / "raw" / ds["profile"]["avatar_file"]) if ds["profile"].get("avatar_file") else None
+    frags = lambda d: Frags(d, narr, fmt, strings, icons, avatar_uri)
     written = []
     for kind, (w, h) in CARDS.items():
         if kind not in cfg["outputs"]:
             continue
         tpl = (T / f"{kind}.html").read_text(encoding="utf-8")
         for th in themes:
-            ctx = Context(anon_ds, narr, fmt, strings, icons, Frags(anon_ds, narr, fmt, strings, icons),
-                          meta | {"theme": th, "kind": kind, "w": w, "h": h})
+            ctx = Context(anon_ds, narr, fmt, strings, icons, frags(anon_ds), meta | {"theme": th, "kind": kind, "w": w, "h": h})
             html_out = od / f"{kind}-{th}.html"
             html_out.write_text(fill(tpl, ctx), encoding="utf-8", newline="\n")
             written.append(html_out)
@@ -959,13 +1016,12 @@ def main():
                 else:
                     print(f"note: no headless browser found; open {html_out.name} at {w}x{h} to capture it", file=sys.stderr)
     if "report-html" in cfg["outputs"]:
-        ctx = Context(report_ds, narr, fmt, strings, icons, Frags(report_ds, narr, fmt, strings, icons), meta | {"theme": meta["theme_default"]})
+        ctx = Context(report_ds, narr, fmt, strings, icons, frags(report_ds), meta | {"theme": meta["theme_default"]})
         p = od / "report.html"
         p.write_text(fill((T / "report.html").read_text(encoding="utf-8"), ctx), encoding="utf-8", newline="\n")
         written.append(p)
     if "report-md" in cfg["outputs"]:
-        ctx = Context(report_ds, narr, fmt, strings, icons, Frags(report_ds, narr, fmt, strings, icons), meta,
-                      MdFrags(report_ds, narr, fmt, strings))
+        ctx = Context(report_ds, narr, fmt, strings, icons, frags(report_ds), meta, MdFrags(report_ds, narr, fmt, strings))
         p = od / "report.md"
         text = fill((T / "report.md").read_text(encoding="utf-8"), ctx, escape=False)
         p.write_text(re.sub(r"\n{3,}", "\n\n", text), encoding="utf-8", newline="\n")

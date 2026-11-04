@@ -128,6 +128,17 @@ query($login:String!,$from:DateTime!,$to:DateTime!,$prCursor:String,$rvCursor:St
 - La visibilidad de los repos (`isPrivate`) se consulta en una sola query con alias (`r0: repository(owner:…,name:…){isPrivate}`), en lotes de 50.
 - Tiempo hasta merge = `mergedAt − createdAt` de las PRs mergeadas. Se guardan la media y la mediana.
 
+### GitHub: commits que faltan en local
+
+Medido en un caso real: 634 commits en los repos locales frente a 1 383 contribuciones en el perfil. La diferencia no está en Git: son repos que no estaban clonados (privados incluidos), commits hechos en la web o por automatizaciones y no traídos con `pull`, y contribuciones que no son commits (PRs, reviews, issues). `contributionsCollection` no sirve para recuperarlos: los commits de repos privados salen como `restrictedContributionsCount`, sin desglose, incluso con el token del propio usuario.
+
+Lo que sí funciona, siempre en lectura:
+1. `viewer{id login name avatarUrl}` y la lista de repos legibles (`viewer.repositories` con las tres afiliaciones, ordenados por `PUSHED_AT`, y `repositoriesContributedTo`), parando en el primero con `pushedAt` anterior al periodo.
+2. `repository{defaultBranchRef{target{...on Commit{history(since,until,author:{id})}}}}`, 25 repos por query con alias y 100 commits por página. `author:{id}` usa la misma atribución que GitHub (cualquier email verificado de la cuenta). Coste: 1 punto por query.
+3. Solo para los hashes que ningún checkout local tiene (y que no son merges): `gh api repos/<o>/<r>/commits/<sha> --paginate` (GET), que da cada fichero con sus líneas. Así se aplican las mismas exclusiones y la misma detección de lenguajes.
+
+Se escribe todo en `raw/gh-<owner>-<repo>.meta.log` / `.numstat.log` con el formato de `git log`, como un checkout más cuya ruta (`~github/…`) se ordena después de cualquier ruta local: si el repo está clonado, el clon local conserva la prioridad. Limitaciones: solo la rama por defecto (lo mismo que cuenta GitHub), sin detección de renombrados y con la zona horaria del equipo, porque la API devuelve las fechas en UTC. En el caso medido: 44 repos listados, 556 commits añadidos y unas 520 llamadas en total (≈ 75 s con 8 workers).
+
 ### GitLab: `glab api` (REST, GET)
 ```
 glab api user

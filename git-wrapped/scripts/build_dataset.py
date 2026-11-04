@@ -120,7 +120,8 @@ def iso_to_utc(s: str) -> dt.datetime:
 def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
     manifest = C.read_json(raw / "manifest.json")
     period = cfg["period"]
-    identity = C.Identity(cfg["identity"]["emails"], cfg["identity"]["names"])
+    identity = C.Identity(cfg["identity"]["emails"] + manifest.get("identity_extra_emails", []), cfg["identity"]["names"])
+    show_ai = bool(cfg.get("show_ai"))
     pfilter = C.PathFilter(cfg["exclude"]["paths"])
     langs = Languages()
     ai = AIDetector(cfg.get("ai_patterns_extra"))
@@ -173,6 +174,7 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
             seen.add(d["hash"])
             if mine:
                 d["project"] = proj
+                d["remote"] = c.get("source") == "github-api"
                 (merges if len(d["parents"]) > 1 else user).append(d)
                 continue
             if len(d["parents"]) > 1:
@@ -222,7 +224,7 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
         "schema_version": C.SCHEMA_VERSION,
         "generator": {"name": "git-wrapped", "version": C.GENERATOR_VERSION},
         "period": _period(period),
-        "profile": _profile(cfg, user, merges),
+        "profile": _profile(cfg, user, merges, manifest.get("profile") or {}),
         "sources": _sources(manifest, projects, user, dup_user, cfg),
         "totals": _totals(user, merges, normal),
         "calendar": _calendar(period, user, normal),
@@ -233,13 +235,28 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
         "highlights": _highlights(user, normal, projects),
         "messages": _messages(user, stop),
         "collaboration": _collab(user, others, other_names, coauthored_by_you, identity, ai, projects),
-        "ai": _ai(user, normal, ai),
+        "ai": _ai(user, normal, ai) | {"enabled": show_ai},
         "enrichment": _enrichment(enrich, period),
     }
-    ds["yoy"] = _yoy(ds, previous)
-    ds["insights"] = _insights(ds)
-    ds["warnings"] = list(manifest.get("warnings", []))
+    ds["yoy"] = _yoy(ds, previous, show_ai)
+    ds["insights"] = _insights(ds, show_ai)
+    ds["warnings"] = list(manifest.get("warnings", [])) + _automated_warnings(user, projects)
     return ds
+
+
+def _automated_warnings(user, projects, min_commits=20, min_share=0.9):
+    """Repos where almost every commit has the same subject once digits are masked ("bump: 78")."""
+    by = defaultdict(Counter)
+    for u in user:
+        by[u["project"]][re.sub(r"\d+", "#", u["subject"].lower()).strip()] += 1
+    out = []
+    for key, subjects in sorted(by.items()):
+        n = sum(subjects.values())
+        pattern, top = sorted(subjects.items(), key=lambda kv: (-kv[1], kv[0]))[0]
+        if n >= min_commits and top / n >= min_share:
+            out.append(f"looks automated: {projects[key]['full_name']} has {n} commits and {pct(top, n)}% share the subject "
+                       f"'{pattern}'; add it to exclude.repos if it should not count")
+    return out
 
 
 def _period(p):
@@ -248,11 +265,12 @@ def _period(p):
             "time_basis": "author local time (commit offset)"}
 
 
-def _profile(cfg, user, merges):
+def _profile(cfg, user, merges, prof):
     names = Counter(u["name"] for u in user + merges)
     name = cfg.get("display_name") or (sorted(names.items(), key=lambda kv: (-kv[1], kv[0]))[0][0] if names else "")
     initials = "".join(w[0] for w in re.findall(r"[^\W\d_]+", name)[:2]).upper() or "?"
-    return {"display_name": name, "initials": initials, "identities": len(cfg["identity"]["emails"]) + len(cfg["identity"]["names"])}
+    return {"display_name": name, "initials": initials, "identities": len(cfg["identity"]["emails"]) + len(cfg["identity"]["names"]),
+            "login": prof.get("login"), "avatar_file": prof.get("avatar_file"), "avatar_url": prof.get("avatar_url")}
 
 
 def _sources(manifest, projects, user, dup_user, cfg):
@@ -261,10 +279,15 @@ def _sources(manifest, projects, user, dup_user, cfg):
     for key, p in projects.items():
         plats[p["platform"]]["repos"] += 1
         plats[p["platform"]]["active"] += key in active
+    remote = [c for c in manifest["checkouts"] if c.get("source") == "github-api"]
+    remote_projects = {c["project"] for c in remote}
+    local_projects = {c["project"] for c in manifest["checkouts"] if c.get("source") != "github-api"}
     return {
-        "checkouts_scanned": len(manifest["checkouts"]),
+        "checkouts_scanned": len(manifest["checkouts"]) - len(remote),
         "repos_scanned": len(projects),
         "duplicate_user_commits_skipped": dup_user,
+        "remote_commits": sum(1 for u in user if u.get("remote")),
+        "remote_only_repos": len(remote_projects - local_projects),
         "platforms": [{"id": k, "label": C.PLATFORM_LABELS.get(k, k), **v}
                       for k, v in sorted(plats.items(), key=lambda kv: (-kv[1]["active"], -kv[1]["repos"], kv[0]))],
         "exclusion_patterns": len(cfg["exclude"]["paths"]),
@@ -570,6 +593,9 @@ def _enrichment(enrich, period):
                "median_hours_to_merge": round(statistics.median(hours), 1) if hours else None}
         if d.get("totals"):
             row["restricted_contributions"] = sum(t.get("restrictedContributionsCount", 0) for t in d["totals"])
+            row["commit_contributions"] = sum(t.get("totalCommitContributions", 0) for t in d["totals"])
+            if all("totalContributions" in t for t in d["totals"]):
+                row["contributions_total"] = sum(t["totalContributions"] for t in d["totals"])
         out[plat] = row
     return out
 
@@ -595,11 +621,13 @@ def get_path(d, path):
     return d
 
 
-def _yoy(ds, prev):
+def _yoy(ds, prev, show_ai):
     if not prev:
         return None
     deltas = {}
     for key, path in YOY_KEYS:
+        if key == "ai_assisted_pct" and not show_ai:
+            continue
         a, b = get_path(prev, path), get_path(ds, path)
         if a is None or b is None:
             continue
@@ -623,9 +651,11 @@ INSIGHTS = [
 ]
 
 
-def _insights(ds):
+def _insights(ds, show_ai):
     rows = []
     for iid, ref, base in INSIGHTS:
+        if ref.startswith("ai.") and not show_ai:
+            continue
         v = get_path(ds, ref)
         if isinstance(v, (int, float)) and v > 0:
             rows.append({"id": iid, "ref": ref, "value": v, "baseline": base, "score": round(v / base, 2)})
@@ -638,7 +668,7 @@ def _insights(ds):
         r = round(100.0 * t["lines_deleted"] / t["lines_added"], 1)
         rows.append({"id": "cleaner", "ref": "totals.lines_deleted", "value": r, "baseline": 60, "score": round(r / 60, 2)})
     if ds.get("yoy"):
-        for key in ("commits", "active_days", "ai_assisted_pct", "night_pct"):
+        for key in ("commits", "active_days", "ai_assisted_pct", "night_pct"):  # ai only when shown (see _yoy)
             dd = ds["yoy"]["deltas"].get(key)
             if dd and dd.get("pct") is not None:
                 rows.append({"id": f"yoy_{key}", "ref": f"yoy.deltas.{key}.pct", "value": dd["pct"],

@@ -45,7 +45,7 @@ class Pipeline(unittest.TestCase):
             "sources": {"scan": [str(fx["repos"])], "depth": 2, "repos": []},
             "privacy": {"anonymize_private": True, "public_repos": ["acme/alpha"]},
             "outputs": ["card-vertical", "card-horizontal", "card-square", "report-html", "report-md"],
-            "theme": "both", "lang": "es", "output_dir": "out",
+            "theme": "both", "lang": "es", "output_dir": "out", "show_ai": True,
         }
         for year in (2025, 2026):
             cfg = dict(base, period={"start": f"{year}-01-01", "end": f"{year}-12-31", "label": str(year)})
@@ -203,6 +203,12 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(before, after, "collect.py must not write anything inside .git")
 
 
+    def test_unlimited_walk(self):
+        import collect
+        found = []
+        collect._walk(self.tmp / "fixture", 0, None, found, collect.CACHE_SKIP, stop_at_repo=True)
+        self.assertEqual(len(found), 4)
+
     def test_candidates(self):
         out = json.loads(run_script(self.env, SCRIPTS / "collect.py", "candidates", "--scan", self.tmp / "fixture" / "repos",
                                     "--depth", "2", "--since", "2026-01-01"))
@@ -274,6 +280,37 @@ class Pipeline(unittest.TestCase):
         self.assertIn("literal digits", self._render("--check", "--narrative", path).stderr)
         self._render("--check", "--strict", "--narrative", path, expect_rc=2)
 
+    def test_ai_hidden(self):
+        cfg = json.loads(self.cfg2026.read_text(encoding="utf-8"))
+        cfg.update(show_ai=False, outputs=["card-vertical", "card-square", "report-md", "report-html"], theme="dark")
+        cpath = self.tmp / "wrapped.noai.json"
+        cpath.write_text(json.dumps(cfg), encoding="utf-8")
+        ds_path = self.tmp / "noai-dataset.json"
+        run_script(self.env, SCRIPTS / "build_dataset.py", "--config", cpath, "--raw", self.out / "raw", "--out", ds_path,
+                   "--previous", self.work / "out" / "2025" / "dataset.json")
+        ds = json.loads(ds_path.read_text(encoding="utf-8"))
+        self.assertFalse(ds["ai"]["enabled"])
+        self.assertNotIn("ai_assisted", [i["id"] for i in ds["insights"]])
+        self.assertNotIn("ai_assisted_pct", ds["yoy"]["deltas"])
+        outdir = self.tmp / "out-noai"
+        npath = self.tmp / "narrative.noai.json"
+        npath.write_text(json.dumps(self._narrative()), encoding="utf-8")
+        p = self._render("--check", "--dataset", ds_path, "--narrative", npath, "--out", outdir, cfg=cpath, expect_rc=2)
+        self.assertIn("AI section is disabled", p.stderr)
+        n = self._narrative()
+        n["tagline"] = {"text": "{totals.commits} commits y {totals.active_days} días de teclado.",
+                        "refs": ["totals.commits", "totals.active_days"]}
+        n["stories"] = [st for st in n["stories"] if st["id"] != "ai_assisted"]
+        n["cards"]["stories"] = ["night_owl", "streak"]
+        del n["sections"]["ai"]
+        npath.write_text(json.dumps(n), encoding="utf-8")
+        self._render("--no-png", "--dataset", ds_path, "--narrative", npath, "--out", outdir, cfg=cpath)
+        card = (outdir / "card-vertical-dark.html").read_text(encoding="utf-8")
+        self.assertNotIn("asistidos por IA", card)
+        self.assertIn("ficheros tocados", card)
+        self.assertIn("repos activos", (outdir / "card-square-dark.html").read_text(encoding="utf-8"))
+        self.assertNotIn("\U0001f916", (outdir / "report.md").read_text(encoding="utf-8"))
+
     def test_render_english_and_png(self):
         import render
         cfg = json.loads(self.cfg2026.read_text(encoding="utf-8"))
@@ -293,6 +330,75 @@ class Pipeline(unittest.TestCase):
         png = outdir / "card-horizontal-dark.png"
         if not extra:
             self.assertEqual(render.png_size(png), (1200, 630))
+
+
+class Remote(unittest.TestCase):
+    """GitHub commits missing locally are written as synthetic raw logs (no network: fake gh)."""
+
+    class FakeRunner(C.Runner):
+        def __init__(self, files):
+            super().__init__()
+            self.files = files
+
+        def cli_json(self, program, args, label=""):
+            C.validate_cli_args(program, args)        # must stay on the read-only allow-list
+            self._record(program, args, 0, 0, label)
+            return 0, {"files": self.files[args[1].rsplit("/", 1)[1]]}, ""
+
+    def test_synthetic_logs_round_trip(self):
+        import enrich
+        from build_dataset import parse_numstat
+        local, new, merge = "a" * 40, "b" * 40, "c" * 40
+        msg = "feat: from the web UI\n\nBody text.\n\nCo-authored-by: Bob Builder <bob@example.com>"
+        base = {"repo": "acme/web", "name": "Ana Dev", "email": "ana@example.com"}
+        commits = [
+            base | {"oid": local, "authored": "2026-03-01T10:00:00Z", "committed": "2026-03-01T10:00:00Z",
+                    "message": "already cloned", "parents": ["0" * 40]},
+            base | {"oid": new, "authored": "2026-03-02T10:00:00Z", "committed": "2026-03-02T11:00:00Z",
+                    "message": msg, "parents": ["0" * 40]},
+            base | {"oid": merge, "authored": "2026-03-03T10:00:00Z", "committed": "2026-03-03T10:00:00Z",
+                    "message": "Merge pull request #1", "parents": [local, new]},
+        ]
+        runner = self.FakeRunner({new: [{"filename": "src/app.ts", "additions": 10, "deletions": 2},
+                                        {"filename": "package-lock.json", "additions": 900, "deletions": 0}]})
+        raw = Path(tempfile.mkdtemp(prefix="git-wrapped-remote-"))
+        try:
+            cos = enrich.write_remote_checkouts(runner, {"repos": ["acme/web"], "commits": commits}, {local}, raw,
+                                                {"acme-web"}, 2, [])
+            self.assertEqual(len(cos), 1)
+            co = cos[0]
+            self.assertEqual((co["project"], co["source"], co["user_commits_claimed"]), ("github.com/acme/web", "github-api", 2))
+            self.assertGreater(co["path"], "c:/users")                      # local clones keep claim priority
+            recs = [C.parse_meta_record(r) for r in C.iter_file_records(raw / co["meta_file"])]
+            self.assertEqual([r["hash"] for r in recs], [new, merge])
+            self.assertEqual(recs[0]["trailers"], ["Co-authored-by: Bob Builder <bob@example.com>"])
+            self.assertEqual(recs[0]["message"], msg)
+            self.assertRegex(recs[0]["author_date"], r"^2026-03-02T\d\d:00:00[+-]\d\d:\d\d$")
+            self.assertEqual(len(recs[1]["parents"]), 2)
+            stats = parse_numstat(raw / co["numstat_file"], {new}, C.PathFilter(["package-lock.json"]))
+            self.assertEqual(stats[new], [(10, 2, "src/app.ts", False)])
+            self.assertEqual([a["argv"][1] for a in runner.audit], [f"repos/acme/web/commits/{new}"])   # merges need no files
+        finally:
+            remove_tree(raw)
+
+    def test_identity_emails(self):
+        import enrich
+        viewer = {"login": "Ana", "avatarUrl": "https://avatars.githubusercontent.com/u/42?v=4"}
+        self.assertEqual(enrich.remote_identity_emails(viewer, {"commits": [{"email": "ana@work.example"}]}),
+                         ["42+ana@users.noreply.github.com", "ana@users.noreply.github.com", "ana@work.example"])
+
+    def test_avatar_from_path(self):
+        import enrich
+        tmp = Path(tempfile.mkdtemp(prefix="git-wrapped-avatar-"))
+        try:
+            (tmp / "me.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+            self.assertEqual(enrich.fetch_avatar("me.png", None, tmp, tmp, []), {"avatar_file": "avatar.png", "avatar_url": None})
+            warnings = []
+            self.assertEqual(enrich.fetch_avatar("nope.png", None, tmp, tmp, warnings), {})
+            self.assertTrue(warnings)
+            self.assertEqual(enrich.fetch_avatar(None, None, tmp, tmp, []), {})
+        finally:
+            remove_tree(tmp)
 
 
 class Whitelist(unittest.TestCase):
@@ -327,9 +433,12 @@ class Whitelist(unittest.TestCase):
     def test_cli(self):
         C.validate_cli_args("gh", ["api", "graphql", "-f", "query=query{viewer{login}}"])
         C.validate_cli_args("glab", ["api", "user"])
+        C.validate_cli_args("az", ["extension", "show", "--name", "azure-devops"])
+        C.validate_cli_args("gh", ["api", "repos/acme/web/commits/" + "a" * 40, "--paginate"])
         for prog, argv in [("gh", ["api", "graphql", "-f", "query=mutation{x}"]), ("gh", ["repo", "delete", "x"]),
                            ("gh", ["api", "repos/a/b", "-X", "DELETE"]), ("gh", ["api", "repos/a/b/issues", "-f", "title=x"]),
-                           ("glab", ["api", "projects", "-X", "POST"]), ("az", ["repos", "pr", "create"]), ("curl", ["x"])]:
+                           ("glab", ["api", "projects", "-X", "POST"]), ("az", ["repos", "pr", "create"]), ("curl", ["x"]),
+                           ("gh", ["api", "repos/a/b/commits/" + "a" * 40, "-X", "DELETE"]), ("gh", ["api", "repos/a/b/commits"])]:
             with self.subTest(argv=argv), self.assertRaises(C.UnsafeCommand):
                 C.validate_cli_args(prog, argv)
 
@@ -341,6 +450,16 @@ class Whitelist(unittest.TestCase):
 
 
 class Helpers(unittest.TestCase):
+    def test_automated_warning(self):
+        from build_dataset import _automated_warnings
+        projects = {"p": {"full_name": "me/counter"}, "q": {"full_name": "me/app"}}
+        user = [{"project": "p", "subject": f"bump: {i}"} for i in range(25)] + \
+               [{"project": "q", "subject": f"feat: {w}"} for w in ["login", "cache", "docs", "api", "ui"] * 5]
+        warnings = _automated_warnings(user, projects)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("me/counter", warnings[0])
+
+
     def test_rename(self):
         self.assertEqual(C.resolve_rename("src/{ => core}/parser.py"), "src/core/parser.py")
         self.assertEqual(C.resolve_rename("{old => new}/a.py"), "new/a.py")

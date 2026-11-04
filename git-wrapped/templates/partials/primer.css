@@ -59,6 +59,8 @@ body { background: var(--bg); color: var(--fg); font-family: var(--font); -webki
 .chart .bar.peak { fill: var(--hm-4); }
 .chart .grid { stroke: var(--border-muted); stroke-width: 1; }
 .chart .dot { fill: var(--success); }
+.avatar { overflow: hidden; flex: none; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 50%; }
 .badge { display: inline-flex; align-items: center; gap: .4em; border: 1px solid var(--border); border-radius: 2em;
   padding: .2em .75em; font-size: .85em; font-weight: 500; color: var(--fg-muted); background: var(--bg-subtle); white-space: nowrap; }
 .badge .ico { color: var(--fg); }

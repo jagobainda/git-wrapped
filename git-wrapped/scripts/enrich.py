@@ -1,26 +1,37 @@
 #!/usr/bin/env python3
 """enrich.py - optional, read-only platform enrichment (gh / glab / az).
 
-Called by collect.py when `enrich.enabled` is true. Writes raw/enrich.json with the raw
-items (PRs, reviews, issues, repo visibility); build_dataset.py aggregates them.
+Called by collect.py when `enrich.enabled` is true:
+  - github_viewer / github_remote_commits / write_remote_checkouts: commits that GitHub
+    attributes to the user in repos that are not cloned locally (or not up to date), written
+    as synthetic raw logs with the same format as `git log`, so build_dataset.py treats them
+    like any other checkout.
+  - fetch_avatar: profile picture for the cards (raw/avatar.<ext>).
+  - run: PRs, reviews, issues, contribution totals and repo visibility -> raw/enrich.json.
 Every call is validated by common.validate_cli_args (GraphQL queries only, GETs only).
 """
 from __future__ import annotations
 
+import concurrent.futures as cf
 import datetime as dt
 import json
 import re
+import shutil
 import sys
+import urllib.request
+from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C  # noqa: E402
 
+GH_VIEWER = "query{viewer{id login name avatarUrl(size:256)}}"
 GH_CONTRIB = """query($login:String!,$from:DateTime!,$to:DateTime!,$prCursor:String,$rvCursor:String,$isCursor:String){
  rateLimit{cost remaining}
  user(login:$login){contributionsCollection(from:$from,to:$to){
   totalCommitContributions totalPullRequestContributions totalPullRequestReviewContributions
-  totalIssueContributions restrictedContributionsCount
+  totalIssueContributions totalRepositoryContributions restrictedContributionsCount
+  contributionCalendar{totalContributions}
   pullRequestContributions(first:100,after:$prCursor){pageInfo{hasNextPage endCursor}
    nodes{pullRequest{createdAt mergedAt state repository{nameWithOwner isPrivate}}}}
   pullRequestReviewContributions(first:100,after:$rvCursor){pageInfo{hasNextPage endCursor}
@@ -28,7 +39,19 @@ GH_CONTRIB = """query($login:String!,$from:DateTime!,$to:DateTime!,$prCursor:Str
   issueContributions(first:100,after:$isCursor){pageInfo{hasNextPage endCursor}
    nodes{issue{createdAt closedAt state repository{nameWithOwner isPrivate}}}}
  }}}"""
+GH_REPOS = """query($c:String){viewer{repositories(first:100,after:$c,
+ affiliations:[OWNER,COLLABORATOR,ORGANIZATION_MEMBER],ownerAffiliations:[OWNER,COLLABORATOR,ORGANIZATION_MEMBER],
+ orderBy:{field:PUSHED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{nameWithOwner pushedAt}}}}"""
+GH_CONTRIBUTED = """query{viewer{repositoriesContributedTo(first:100,contributionTypes:[COMMIT,PULL_REQUEST],
+ includeUserRepositories:false){nodes{nameWithOwner pushedAt}}}}"""
+HISTORY_FIELDS = ("pageInfo{hasNextPage endCursor} nodes{oid authoredDate committedDate message "
+                  "parents(first:2){nodes{oid}} author{name email}}")
+HISTORY_BATCH = 25
 SAFE = re.compile(r"^[A-Za-z0-9_.-]+$")
+TRAILER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*:\s+\S")
+REMOTE_SOURCE = "github-api"
+AVATAR_MAX_BYTES = 2 * 1024 * 1024
+AVATAR_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
 
 
 def _year_chunks(start: str, end: str):
@@ -40,30 +63,236 @@ def _year_chunks(start: str, end: str):
         s = nxt + dt.timedelta(days=1)
 
 
-def github(runner: C.Runner, period, checkouts, warnings):
-    rc, user, err = runner.cli_json("gh", ["api", "user"], "enrich:github")
-    if rc != 0 or not isinstance(user, dict):
+def _graphql(runner: C.Runner, query: str, label: str, **variables):
+    argv = ["api", "graphql", "-f", "query=" + query]
+    for k, v in variables.items():
+        if v is not None:
+            argv += ["-f", f"{k}={v}"]
+    rc, data, err = runner.cli_json("gh", argv, label)
+    # gh exits non-zero when the response has `errors`, but partial `data` is still usable
+    return (data.get("data") if isinstance(data, dict) else None), err
+
+
+# ----------------------------------------------------------------------------- GitHub profile
+
+def github_viewer(runner: C.Runner) -> dict | None:
+    data, _ = _graphql(runner, GH_VIEWER, "enrich:github-viewer")
+    v = (data or {}).get("viewer")
+    return v if v and v.get("login") else None
+
+
+# ----------------------------------------------------------------------------- remote commits
+
+def _utc_bounds(period: dict) -> tuple[str, str]:
+    """One-day margin on both sides: the exact filter (author's local date) is applied later."""
+    s = dt.date.fromisoformat(period["start"]) - dt.timedelta(days=1)
+    e = dt.date.fromisoformat(period["end"]) + dt.timedelta(days=1)
+    return s.isoformat() + "T00:00:00Z", e.isoformat() + "T23:59:59Z"
+
+
+def _active_repos(runner: C.Runner, since: str, warnings) -> list[str]:
+    """owner/name of every repo the user can read that was pushed to after `since`."""
+    found, cursor = set(), None
+    while True:
+        data, err = _graphql(runner, GH_REPOS, "remote:repos", c=cursor)
+        conn = ((data or {}).get("viewer") or {}).get("repositories")
+        if not conn:
+            warnings.append(f"github remote commits: repository listing failed: {err.strip()[:200]}")
+            break
+        recent = [n for n in conn["nodes"] if (n.get("pushedAt") or "") >= since]
+        found.update(n["nameWithOwner"] for n in recent)
+        if len(recent) < len(conn["nodes"]) or not conn["pageInfo"]["hasNextPage"]:
+            break  # ordered by push date: everything after this is older
+        cursor = conn["pageInfo"]["endCursor"]
+    data, _ = _graphql(runner, GH_CONTRIBUTED, "remote:contributed")
+    for n in (((data or {}).get("viewer") or {}).get("repositoriesContributedTo") or {}).get("nodes") or []:
+        if (n.get("pushedAt") or "") >= since:
+            found.add(n["nameWithOwner"])
+    return sorted(r for r in found if all(SAFE.match(p) for p in r.split("/")))
+
+
+def _history_query(batch) -> str:
+    parts = []
+    for i, (repo, cursor) in enumerate(batch):
+        owner, name = repo.split("/")
+        after = f",after:{json.dumps(cursor)}" if cursor else ""
+        parts.append(f"r{i}:repository(owner:{json.dumps(owner)},name:{json.dumps(name)}){{defaultBranchRef{{target{{"
+                     f"...on Commit{{history(first:100{after},since:$since,until:$until,author:{{id:$id}}){{{HISTORY_FIELDS}}}}}}}}}}}")
+    return "query($id:ID!,$since:GitTimestamp!,$until:GitTimestamp!){" + " ".join(parts) + "}"
+
+
+def github_remote_commits(runner: C.Runner, viewer: dict, period: dict, excluded, warnings) -> dict:
+    """Commits on the default branch that GitHub attributes to the user (any of their verified
+    emails), in every repo they can read. `excluded(owner, name)` applies exclude.repos."""
+    since, until = _utc_bounds(period)
+    repos = [r for r in _active_repos(runner, since, warnings) if not excluded(*r.split("/"))]
+    pending = [(r, None) for r in repos]
+    commits = []
+    while pending:
+        batch, pending = pending[:HISTORY_BATCH], pending[HISTORY_BATCH:]
+        data, err = _graphql(runner, _history_query(batch), "remote:history", id=viewer["id"], since=since, until=until)
+        if data is None:
+            warnings.append(f"github remote commits: history query failed: {err.strip()[:200]}")
+            continue
+        for i, (repo, _) in enumerate(batch):
+            hist = (((data.get(f"r{i}") or {}).get("defaultBranchRef") or {}).get("target") or {}).get("history")
+            if not hist:
+                continue
+            for n in hist["nodes"]:
+                commits.append({"repo": repo, "oid": n["oid"], "authored": n["authoredDate"], "committed": n["committedDate"],
+                                "message": n["message"] or "", "parents": [p["oid"] for p in n["parents"]["nodes"]],
+                                "name": (n.get("author") or {}).get("name") or viewer["login"],
+                                "email": ((n.get("author") or {}).get("email") or "").lower()})
+            if hist["pageInfo"]["hasNextPage"]:
+                pending.append((repo, hist["pageInfo"]["endCursor"]))
+    return {"repos": repos, "commits": commits}
+
+
+def remote_identity_emails(viewer: dict, remote: dict | None) -> list[str]:
+    """Emails GitHub attributes to the user: its noreply aliases plus every author email seen."""
+    login = viewer["login"].lower()
+    emails = {f"{login}@users.noreply.github.com"}
+    m = re.search(r"/u/(\d+)", viewer.get("avatarUrl") or "")
+    if m:
+        emails.add(f"{m.group(1)}+{login}@users.noreply.github.com")
+    emails.update(c["email"] for c in (remote or {}).get("commits", []) if c["email"])
+    return sorted(emails)
+
+
+def _local_iso(utc: str) -> str:
+    """The API drops the commit's own UTC offset; use this machine's time zone (DST-aware)."""
+    return dt.datetime.fromisoformat(utc.replace("Z", "+00:00")).astimezone().isoformat(timespec="seconds")
+
+
+def _trailers(message: str) -> list[str]:
+    paras = [p for p in re.split(r"\n\s*\n", message.strip()) if p.strip()]
+    if len(paras) < 2:
+        return []
+    lines = [l for l in paras[-1].splitlines() if l.strip()]
+    return lines if all(TRAILER.match(l) for l in lines) else []
+
+
+def _clean(s: str) -> str:
+    return re.sub(r"[\x1d\x1e\x1f]", " ", s)
+
+
+def _meta_record(c: dict) -> bytes:
+    msg = _clean(c["message"].replace("\r\n", "\n"))
+    fields = [c["oid"], " ".join(c["parents"]), _clean(c["name"]), c["email"], _clean(c["name"]), c["email"],
+              _local_iso(c["authored"]), _local_iso(c["committed"]), "\x1d".join(_trailers(msg)), msg + "\n"]
+    return ("\x1e" + "\x1f".join(fields)).encode("utf-8")
+
+
+def _numstat_record(oid: str, files: list[dict]) -> bytes:
+    rows = [f"{int(f.get('additions') or 0)}\t{int(f.get('deletions') or 0)}\t{f['filename']}\n"
+            for f in files if f.get("filename") and not re.search(r"[\t\n]", f["filename"])]
+    return ("\x1e" + oid + "\n" + "".join(rows)).encode("utf-8")
+
+
+def _commit_files(runner: C.Runner, repo: str, oid: str):
+    rc, data, err = runner.cli_json("gh", ["api", f"repos/{repo}/commits/{oid}", "--paginate"], "remote:commit")
+    pages = _multi_json(data)
+    if rc != 0 or not pages:
+        return None, err
+    return [f for p in pages for f in (p.get("files") or [])], ""
+
+
+def write_remote_checkouts(runner: C.Runner, remote: dict, local_hashes: set[str], raw: Path, used_slugs: set[str],
+                           workers: int, warnings) -> list[dict]:
+    """Write <slug>.meta.log / .numstat.log for the commits no local checkout has. Returns
+    pseudo-checkouts for the manifest; their path sorts after any real path, so a local clone
+    of the same project keeps priority in the claim order."""
+    by_repo, seen = defaultdict(list), set()
+    for c in sorted(remote["commits"], key=lambda c: (c["repo"].lower(), c["oid"])):
+        if c["oid"] in local_hashes or c["oid"] in seen:
+            continue
+        seen.add(c["oid"])
+        by_repo[c["repo"]].append(c)
+    todo = [(r, c["oid"]) for r, cs in by_repo.items() for c in cs if len(c["parents"]) <= 1]
+    with cf.ThreadPoolExecutor(workers) as ex:
+        details = dict(zip(todo, ex.map(lambda t: _commit_files(runner, *t), todo)))
+    checkouts = []
+    for repo in sorted(by_repo, key=str.lower):
+        owner, name = repo.split("/")
+        slug = base = "gh-" + C.slugify(f"{owner}-{name}")
+        n = 1
+        while slug in used_slugs:
+            n += 1
+            slug = f"{base}-{n}"
+        used_slugs.add(slug)
+        meta, numstat = raw / f"{slug}.meta.log", raw / f"{slug}.numstat.log"
+        with open(meta, "wb") as fm, open(numstat, "wb") as fn:
+            for c in by_repo[repo]:
+                fm.write(_meta_record(c))
+                if (repo, c["oid"]) in details:
+                    files, err = details[(repo, c["oid"])]
+                    if files is None:
+                        warnings.append(f"{repo}: could not read files of {c['oid'][:8]}: {err.strip()[:120]}")
+                        files = []
+                    fn.write(_numstat_record(c["oid"], files))
+        url = f"https://github.com/{repo}"
+        checkouts.append({"slug": slug, "name": name, "project": f"github.com/{repo}".lower(), "path": f"~github/{repo}",
+                          "remote": url, "platform": "github", "host": "github.com", "owner": owner,
+                          "meta_records": len(by_repo[repo]), "user_commits_seen": len(by_repo[repo]),
+                          "user_commits_claimed": len(by_repo[repo]), "meta_file": meta.name, "numstat_file": numstat.name,
+                          "source": REMOTE_SOURCE})
+    return checkouts
+
+
+# ----------------------------------------------------------------------------- avatar
+
+def fetch_avatar(source, viewer: dict | None, raw: Path, base: Path, warnings) -> dict:
+    """source: None/"auto" = GitHub avatar when available, false = none, a path or an https URL."""
+    if source is False:
+        return {}
+    if source in (None, "auto"):
+        source = (viewer or {}).get("avatarUrl")
+        if not source:
+            return {}
+    try:
+        if re.match(r"^https://", str(source)):
+            with urllib.request.urlopen(urllib.request.Request(source, headers={"User-Agent": "git-wrapped"}), timeout=20) as r:
+                ext = AVATAR_TYPES.get(r.headers.get_content_type())
+                body = r.read(AVATAR_MAX_BYTES + 1)
+            if not ext or len(body) > AVATAR_MAX_BYTES:
+                raise ValueError("not a supported image (png, jpg, gif, webp; max 2 MiB)")
+            (raw / f"avatar.{ext}").write_bytes(body)
+            return {"avatar_file": f"avatar.{ext}", "avatar_url": source}
+        p = Path(str(source)).expanduser()
+        p = p if p.is_absolute() else base / p
+        ext = p.suffix.lower().lstrip(".").replace("jpeg", "jpg")
+        if ext not in AVATAR_TYPES.values() or p.stat().st_size > AVATAR_MAX_BYTES:
+            raise ValueError("not a supported image (png, jpg, gif, webp; max 2 MiB)")
+        shutil.copyfile(p, raw / f"avatar.{ext}")
+        return {"avatar_file": f"avatar.{ext}", "avatar_url": None}
+    except Exception as e:  # the avatar is cosmetic: fall back to initials
+        warnings.append(f"avatar not available ({e}); using initials")
+        return {}
+
+
+# ----------------------------------------------------------------------------- PRs, reviews, issues
+
+def github(runner: C.Runner, period, checkouts, warnings, viewer=None):
+    viewer = viewer or github_viewer(runner)
+    if not viewer:
         return {"available": False, "reason": "gh not authenticated"}
-    login = user.get("login")
+    login = viewer["login"]
     res = {"available": True, "login": login, "totals": [], "prs": [], "reviews": [], "issues": [], "visibility": {}}
     for frm, to in _year_chunks(period["start"], period["end"]):
         cursors = {"prCursor": None, "rvCursor": None, "isCursor": None}
         done = {"prCursor": False, "rvCursor": False, "isCursor": False}
         first = True
         while first or not all(done.values()):
-            argv = ["api", "graphql", "-f", "query=" + GH_CONTRIB, "-f", f"login={login}", "-f", f"from={frm}", "-f", f"to={to}"]
-            for k, v in cursors.items():
-                if v:
-                    argv += ["-f", f"{k}={v}"]
-            rc, data, err = runner.cli_json("gh", argv, "enrich:github")
-            if rc != 0 or not isinstance(data, dict) or not data.get("data"):
+            data, err = _graphql(runner, GH_CONTRIB, "enrich:github", login=login, **{"from": frm, "to": to}, **cursors)
+            if not data or not data.get("user"):
                 warnings.append(f"github enrichment failed: {err.strip()[:200]}")
                 return res | {"available": False, "reason": "graphql error"}
-            cc = data["data"]["user"]["contributionsCollection"]
+            cc = data["user"]["contributionsCollection"]
             if first:
                 res["totals"].append({k: cc[k] for k in ("totalCommitContributions", "totalPullRequestContributions",
                                                           "totalPullRequestReviewContributions", "totalIssueContributions",
-                                                          "restrictedContributionsCount")})
+                                                          "totalRepositoryContributions", "restrictedContributionsCount")}
+                                     | {"totalContributions": cc["contributionCalendar"]["totalContributions"]})
             for key, conn, bucket in (("prCursor", "pullRequestContributions", "prs"),
                                       ("rvCursor", "pullRequestReviewContributions", "reviews"),
                                       ("isCursor", "issueContributions", "issues")):
@@ -85,16 +314,18 @@ def github(runner: C.Runner, period, checkouts, warnings):
     for i in range(0, len(gh_repos), 50):
         batch = gh_repos[i:i + 50]
         q = "query{" + " ".join(f'r{j}: repository(owner:"{o}",name:"{n}"){{nameWithOwner isPrivate}}' for j, (o, n) in enumerate(batch)) + "}"
-        rc, data, _ = runner.cli_json("gh", ["api", "graphql", "-f", "query=" + q], "enrich:github-visibility")
-        if isinstance(data, dict) and data.get("data"):
+        data, _ = _graphql(runner, q, "enrich:github-visibility")
+        if data:
             for j, (o, n) in enumerate(batch):
-                node = data["data"].get(f"r{j}")
+                node = data.get(f"r{j}")
                 if node:
                     res["visibility"][f"{o}/{n}".lower()] = "private" if node["isPrivate"] else "public"
     return res
 
 
 def _multi_json(text):
+    if isinstance(text, dict):
+        return [text]
     if not isinstance(text, str):
         return text if isinstance(text, list) else []
     dec, i, out = json.JSONDecoder(), 0, []
@@ -150,12 +381,12 @@ def azure(runner: C.Runner, period, checkouts, warnings):
     return {"available": True, "login": me, "prs": prs, "reviews": reviews, "issues": [], "visibility": {}}
 
 
-def run(cfg, manifest, runner: C.Runner, raw: Path, warnings) -> str:
+def run(cfg, manifest, runner: C.Runner, raw: Path, warnings, viewer=None) -> str:
     plats = {c["platform"] for c in manifest["checkouts"]}
     wanted = set(cfg["enrich"].get("platforms") or [])
     out = {}
-    if "github" in plats and "github" in wanted:
-        out["github"] = github(runner, cfg["period"], manifest["checkouts"], warnings)
+    if "github" in wanted and ("github" in plats or viewer):
+        out["github"] = github(runner, cfg["period"], manifest["checkouts"], warnings, viewer)
     if "gitlab" in plats and "gitlab" in wanted:
         out["gitlab"] = gitlab(runner, cfg["period"], warnings)
     if "azure" in plats and "azure" in wanted:

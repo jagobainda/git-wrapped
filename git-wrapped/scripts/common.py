@@ -10,6 +10,7 @@ import fnmatch
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -18,8 +19,8 @@ from pathlib import Path
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REFS_DIR = SKILL_DIR / "references"
 TEMPLATES_DIR = SKILL_DIR / "templates"
-SCHEMA_VERSION = "1.0.0"
-GENERATOR_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
+GENERATOR_VERSION = "1.1.0"
 
 # --------------------------------------------------------------------------------------
 # Read-only allow-list
@@ -101,11 +102,28 @@ ALLOWED_CLI = {
     # program: list of allowed argv prefixes
     "gh": [["auth", "status"], ["api", "graphql"], ["api", "user"]],
     "glab": [["auth", "status"], ["api"]],
-    "az": [["account", "show"], ["repos", "pr", "list"]],
+    "az": [["account", "show"], ["repos", "pr", "list"], ["extension", "show"]],
+}
+# Default install locations, for a CLI installed during this session (the PATH of an already
+# open terminal is not refreshed). `shutil.which` also resolves az.cmd on Windows.
+KNOWN_CLI_PATHS = {
+    "gh": [r"C:\Program Files\GitHub CLI\gh.exe", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"],
+    "az": [r"C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd",
+           r"C:\Program Files (x86)\Microsoft SDKs\Azure\CLI2\wbin\az.cmd",
+           "/opt/homebrew/bin/az", "/usr/local/bin/az", "/usr/bin/az"],
 }
 
 
+def find_cli(program: str) -> str | None:
+    return shutil.which(program) or next((p for p in KNOWN_CLI_PATHS.get(program, []) if Path(p).exists()), None)
+# `gh api repos/<owner>/<name>/commits/<sha> [--paginate]`: GET of one commit (files + line counts).
+GH_COMMIT_DETAIL = re.compile(r"^repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/commits/[0-9a-f]{40}$")
+
+
 def validate_cli_args(program: str, args: list[str]) -> None:
+    is_commit_get = len(args) >= 2 and args[0] == "api" and GH_COMMIT_DETAIL.match(args[1])
+    if program == "gh" and is_commit_get and all(a == "--paginate" for a in args[2:]):
+        return
     prefixes = ALLOWED_CLI.get(program)
     if prefixes is None:
         raise UnsafeCommand(f"{program} is not allowed")
@@ -192,8 +210,11 @@ class Runner:
     def cli_json(self, program: str, args: list[str], label: str = ""):
         validate_cli_args(program, args)
         t = time.perf_counter()
+        exe = find_cli(program)
         try:
-            p = subprocess.run([program] + args, stdin=subprocess.DEVNULL, capture_output=True, env=self.env)
+            if not exe:
+                raise FileNotFoundError(program)
+            p = subprocess.run([exe] + args, stdin=subprocess.DEVNULL, capture_output=True, env=self.env)
         except FileNotFoundError:
             self._record(program, args, 127, t, label)
             return 127, None, f"{program} not found"
@@ -224,8 +245,8 @@ DEFAULT_CONFIG = {
     "config_version": 1,
     "period": None,  # {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD", "label": "2026"}
     "identity": {"emails": [], "names": []},
-    "sources": {"scan": [], "depth": 3, "repos": []},
-    "enrich": {"enabled": False, "platforms": ["github", "gitlab", "azure"]},
+    "sources": {"scan": [], "depth": 3, "repos": [], "all_disks": False},
+    "enrich": {"enabled": False, "platforms": ["github", "gitlab", "azure"], "remote_commits": True},
     "outputs": ["card-vertical", "card-horizontal", "card-square", "report-html", "report-md"],
     "theme": "both",
     "lang": "es",
@@ -233,7 +254,9 @@ DEFAULT_CONFIG = {
     "exclude": {"repos": [], "paths": None, "extra_paths": [], "atypical_commit_lines": 5000,
                 "atypical_commit_files": 500},
     "ai_patterns_extra": [],
+    "show_ai": False,
     "display_name": None,
+    "avatar": None,
     "workers": None,
     "output_dir": "out",
 }

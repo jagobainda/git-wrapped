@@ -48,8 +48,9 @@ Iconos disponibles (`icon`): commit, flame, calendar, clock, moon, sun, repo, co
 
 1. Empieza por `insights` (ordenado por `score`). Lo que pasa de 1 destaca frente a un desarrollador típico, y los `yoy_*` destacan frente a tu año anterior. Prioriza lo inusual sobre lo obvio. Que hayas hecho commits no es una historia; que el 40 % fuera de madrugada, sí.
 2. Varía los temas: como mucho una historia de horario, una de volumen y una de IA. Completa con momentos concretos (`highlights`), mensajes (`messages.shortest`, palabras favoritas), colaboración o la comparativa año contra año.
-3. No elijas historias con valores nulos o cero (`check` lo impide) ni insights con `score` < 0,5, salvo para un contraste con gracia ("cero commits en fin de semana: tus sábados son sagrados").
-4. En `cards.stories` pon las 3 más visuales: deben entenderse sin contexto.
+3. Si `ai.enabled` es `false`, la IA no existe para la narrativa: ni historias, ni placeholders, ni refs `ai.*` (`check` lo rechaza).
+4. No elijas historias con valores nulos o cero (`check` lo impide) ni insights con `score` < 0,5, salvo para un contraste con gracia ("cero commits en fin de semana: tus sábados son sagrados").
+5. En `cards.stories` pon las 3 más visuales: deben entenderse sin contexto.
 
 ## Tono
 

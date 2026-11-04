@@ -71,7 +71,7 @@ body { background: var(--bg); background-image: var(--glow); }
     <div class="kicker">{{t.year_in_code}}</div>
     <div class="year">{{d.period.label}}<small>{{t.wrapped}}</small></div>
     <div class="who">
-      <div class="avatar">{{d.profile.initials}}</div>
+      {{{frag.avatar}}}
       <div><b>{{d.profile.display_name}}</b><span>{{meta.period_text}}</span></div>
     </div>
   </section>
@@ -84,7 +84,7 @@ body { background: var(--bg); background-image: var(--glow); }
     <div class="tile">{{{icon.flame}}}<b>{{d.calendar.longest_streak.days}}</b><span>{{t.longest_streak}}</span></div>
     <div class="tile">{{{icon.repo}}}<b>{{d.totals.repos_active}}</b><span>{{t.repos_active}}</span></div>
     <div class="tile">{{{icon.code}}}<b class="add">+{{d.totals.lines_added}}</b><span>{{t.lines_added}}</span></div>
-    <div class="tile ai">{{{icon.sparkle}}}<b>{{d.ai.assisted_pct}}</b><span>{{t.ai_assisted}}</span></div>
+    {{{frag.ai_tile:layout=stack,alt=files_touched}}}
   </section>
 
   <section class="box hmbox">

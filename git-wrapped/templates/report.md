@@ -1,5 +1,7 @@
 <div align="center">
 
+{{{md.avatar}}}
+
 # {{d.period.label}} {{t.wrapped}} · {{d.profile.display_name}}
 
 **{{n.title}}**
@@ -100,13 +102,7 @@
 
 </details>
 
-## 🤖 {{t.ai_title}}
-
-**{{n.sections.ai.headline}}** {{n.sections.ai.text}}
-
-**{{d.ai.assisted_pct}}** {{t.commits}} {{t.ai_assisted}} · **{{d.ai.assisted_lines_pct}}** {{t.ai_lines}}
-
-{{{md.ai_pie}}}
+{{{md.ai_section}}}
 
 {{{md.yoy_section}}}
 

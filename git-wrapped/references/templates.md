@@ -7,7 +7,7 @@ Las plantillas de `templates/` se diseñan una vez y `render.py` solo sustituye 
 | `{{t.clave}}` | texto de interfaz de `templates/i18n.json[lang]` | sí |
 | `{{d.ruta}}` / `{{d.ruta\|formato}}` | valor del dataset formateado (formatos en `narrative.md`); `null` → `—` | sí |
 | `{{n.title}}`, `{{n.tagline}}`, `{{n.intro}}`, `{{n.sections.<s>.headline/text}}` | texto de la narrativa con sus placeholders resueltos; vacío si falta la sección | sí |
-| `{{meta.clave}}` | valores de presentación ya formateados: `theme`, `lang`, `label`, `period_text`, `busiest_day`, `busiest_month`, `peak_hour`, `peak_weekday`, `top_repo`, `top_language`, `yoy_title`, `method_text`, `hide.{yoy,enrichment,ai,collab}` (`"hidden"` o `""`) | sí |
+| `{{meta.clave}}` | valores de presentación ya formateados (`hide.ai` también vale `"hidden"` si `show_ai` es `false`): `theme`, `lang`, `label`, `period_text`, `busiest_day`, `busiest_month`, `peak_hour`, `peak_weekday`, `top_repo`, `top_language`, `yoy_title`, `method_text`, `hide.{yoy,enrichment,ai,collab}` (`"hidden"` o `""`) | sí |
 | `{{{icon.nombre}}}` | SVG de `templates/icons.json` | no |
 | `{{{frag.nombre}}}` / `{{{frag.nombre:k=v,k2=v2}}}` | fragmento HTML/SVG con parámetros | no |
 | `{{{md.nombre}}}` | fragmento Markdown (solo en `report.md`) | no |
@@ -15,9 +15,9 @@ Las plantillas de `templates/` se diseñan una vez y `render.py` solo sustituye 
 
 Un token desconocido o una ruta inexistente detienen el render con error, para no publicar una plantilla rota sin darse cuenta.
 
-**Fragmentos HTML:** `heatmap(cell,gap,labels,radius,font)`, `heatmap_legend`, `months_chart(w,h)`, `hours_chart`, `weekday_chart`, `punchcard(w,h)`, `donut`, `ai_donut(size)`, `langbar(k)`, `lang_legend(k)`, `lang_table`, `platform_badges`, `repos_table(k)`, `files_table`, `moments`, `words(k)`, `conv_types`, `coauthors`, `shared_people`, `ai_tools`, `yoy_rows`, `enrichment`, `atypical`, `stories`, `card_stories(kind)`.
+**Fragmentos HTML:** `avatar` (foto incrustada en base64 o iniciales), `ai_tile(layout=stack|lab, alt=repos_active|files_touched)` (tile de IA, o el total `alt` si la IA está oculta), `heatmap(cell,gap,labels,radius,font)`, `heatmap_legend`, `months_chart(w,h)`, `hours_chart`, `weekday_chart`, `punchcard(w,h)`, `donut`, `ai_donut(size)`, `langbar(k)`, `lang_legend(k)`, `lang_table`, `platform_badges`, `repos_table(k)`, `files_table`, `moments`, `words(k)`, `conv_types`, `coauthors`, `shared_people`, `ai_tools`, `yoy_rows`, `enrichment`, `atypical`, `stories`, `card_stories(kind)`.
 
-**Fragmentos Markdown:** `heatmap` (bloques `· ░ ▒ ▓ █`), `months_chart` y `hours_chart` (Mermaid `xychart-beta`), `weekday_table`, `lang_pie` y `ai_pie` (Mermaid `pie`), `lang_table`, `repos_table`, `files_table`, `moments`, `words`, `conv_types`, `people_co`, `people_shared`, `yoy_section`, `enrichment_section`, `atypical`, `stories`, `badges`.
+**Fragmentos Markdown:** `avatar` (`<img>` con la URL de GitHub, si la hay), `ai_section` (vacío si la IA está oculta), `heatmap` (bloques `· ░ ▒ ▓ █`), `months_chart` y `hours_chart` (Mermaid `xychart-beta`), `weekday_table`, `lang_pie` y `ai_pie` (Mermaid `pie`), `lang_table`, `repos_table`, `files_table`, `moments`, `words`, `conv_types`, `people_co`, `people_shared`, `yoy_section`, `enrichment_section`, `atypical`, `stories`, `badges`.
 
 ## Diseño
 
