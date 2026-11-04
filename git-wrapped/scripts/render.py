@@ -286,6 +286,20 @@ def esc(s) -> str:
     return html.escape(str(s), quote=True)
 
 
+def identicon(seed: str) -> str:
+    """GitHub-style default avatar: 5x5 mirrored grid, one colour derived from the seed, on #f0f0f0."""
+    h = hashlib.md5(seed.encode("utf-8")).digest()
+    color = f"hsl({(h[13] << 8 | h[14]) % 360}, {45 + h[15] % 20}%, {48 + h[12] % 14}%)"
+    cells = []
+    for c in range(3):
+        for r in range(5):
+            if h[c * 5 + r] % 2 == 0:
+                for x in {c, 4 - c}:
+                    cells.append(f'<rect x="{1 + 2 * x}" y="{1 + 2 * r}" width="2" height="2"/>')
+    return (f'<svg viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true">'
+            f'<rect width="12" height="12" fill="#f0f0f0"/><g fill="{color}">{"".join(cells)}</g></svg>')
+
+
 class Frags:
     def __init__(self, ds, narr, fmt: Fmt, strings, icons, avatar_uri=None):
         self.ds, self.n, self.f, self.s, self.icons, self.avatar_uri = ds, narr, fmt, strings, icons, avatar_uri
@@ -294,7 +308,8 @@ class Frags:
     def avatar(self):
         if self.avatar_uri:
             return f'<span class="avatar"><img src="{self.avatar_uri}" alt=""></span>'
-        return f'<span class="avatar">{esc(self.ds["profile"]["initials"])}</span>'
+        prof = self.ds["profile"]
+        return f'<span class="avatar">{identicon(prof.get("login") or prof["display_name"])}</span>'
 
     def ai_tile(self, layout="stack", alt="repos_active"):
         """AI tile when the AI section is shown; otherwise the `alt` total (repos_active, files_touched)."""
@@ -499,12 +514,10 @@ class Frags:
             return f'<p class="muted">{esc(self.s["none_yet"])}</p>'
         out = []
         for p in rows[:8]:
-            ini = "".join(w[0] for w in re.findall(r"[^\W\d_]+", p["name"])[:2]).upper() or "?"
-            hue = int(hashlib.md5(p["name"].encode()).hexdigest()[:2], 16) * 360 // 256
             cw = lambda n: self.s["commit" if n == 1 else "commits"]
             extra = (f'{p["commits"]} {cw(p["commits"])}' if key == "co" else
                      f'{p["shared_repos"]} repo{"s" if p["shared_repos"] != 1 else ""} · {p["their_commits"]} {cw(p["their_commits"])}')
-            out.append(f'<li><span class="avatar" style="--h:{hue}">{esc(ini)}</span><span><b>{esc(p["name"])}</b>'
+            out.append(f'<li><span class="avatar">{identicon(p["name"])}</span><span><b>{esc(p["name"])}</b>'
                        f'<em>{esc(extra)}</em></span></li>')
         return '<ul class="people">' + "".join(out) + "</ul>"
 

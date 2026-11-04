@@ -15,13 +15,14 @@ Las plantillas de `templates/` se diseñan una vez y `render.py` solo sustituye 
 
 Un token desconocido o una ruta inexistente detienen el render con error, para no publicar una plantilla rota sin darse cuenta.
 
-**Fragmentos HTML:** `avatar` (foto incrustada en base64 o iniciales), `ai_tile(layout=stack|lab, alt=repos_active|files_touched)` (tile de IA, o el total `alt` si la IA está oculta), `heatmap(cell,gap,labels,radius,font)`, `heatmap_legend`, `months_chart(w,h)`, `hours_chart`, `weekday_chart`, `punchcard(w,h)`, `donut`, `ai_donut(size)`, `langbar(k)`, `lang_legend(k)`, `lang_table`, `platform_badges`, `repos_table(k)`, `files_table`, `moments`, `words(k)`, `conv_types`, `coauthors`, `shared_people`, `ai_tools`, `yoy_rows`, `enrichment`, `atypical`, `stories`, `card_stories(kind)`.
+**Fragmentos HTML:** `avatar` (foto incrustada en base64 o, si no hay, identicon de 5×5 al estilo GitHub generado a partir del login o del nombre), `ai_tile(layout=stack|lab, alt=repos_active|files_touched)` (tile de IA, o el total `alt` si la IA está oculta), `heatmap(cell,gap,labels,radius,font)`, `heatmap_legend`, `months_chart(w,h)`, `hours_chart`, `weekday_chart`, `punchcard(w,h)`, `donut`, `ai_donut(size)`, `langbar(k)`, `lang_legend(k)`, `lang_table`, `platform_badges`, `repos_table(k)`, `files_table`, `moments`, `words(k)`, `conv_types`, `coauthors`, `shared_people`, `ai_tools`, `yoy_rows`, `enrichment`, `atypical`, `stories`, `card_stories(kind)`.
 
 **Fragmentos Markdown:** `avatar` (`<img>` con la URL de GitHub, si la hay), `ai_section` (vacío si la IA está oculta), `heatmap` (bloques `· ░ ▒ ▓ █`), `months_chart` y `hours_chart` (Mermaid `xychart-beta`), `weekday_table`, `lang_pie` y `ai_pie` (Mermaid `pie`), `lang_table`, `repos_table`, `files_table`, `moments`, `words`, `conv_types`, `people_co`, `people_shared`, `yoy_section`, `enrichment_section`, `atypical`, `stories`, `badges`.
 
 ## Diseño
 
-- Tokens de color y tipografía Primer en `partials/primer.css`. El tema se elige con `data-theme` en `<html>` (`dark`, `light` o `auto`, que sigue a `prefers-color-scheme`). El heatmap usa la escala de verdes de GitHub (`--hm-0…4`).
+- Tokens de color y tipografía Primer (los de github.com) en `partials/primer.css`, cada uno definido una vez con `light-dark()`. El tema se elige con `data-theme` en `<html>` (`dark`, `light` o `auto`, que sigue a `prefers-color-scheme`), que fija `color-scheme`. El heatmap usa la escala de verdes de GitHub (`--hm-0…4`).
+- Estética GitHub, sin adornos: fondo liso (`--bg`), sin degradados, brillos ni sombras; cajas con borde de 1 px (escalado en las tarjetas) y radio de 6 px en el report; color solo en los datos (heatmap, lenguajes, cifras destacadas e iconos de las historias). El título sigue el patrón `owner / repo`: el año en negrita y «Wrapped» en gris.
 - Solo fuentes del sistema y ningún recurso externo: los HTML son autocontenidos.
 - Tarjetas de tamaño fijo: vertical 1080×1920, horizontal 1200×630, cuadrada 1080×1080. Los textos largos se recortan con `line-clamp`. Respeta los límites de longitud de `narrative.md`.
 - Iconos de trazo de 16×16 dibujados para esta skill, al estilo Octicons. Las plataformas aparecen como badges de texto, sin logotipos de marca.
