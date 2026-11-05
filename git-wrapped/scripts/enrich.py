@@ -32,9 +32,9 @@ GH_CONTRIB = """query($login:String!,$from:DateTime!,$to:DateTime!,$prCursor:Str
  user(login:$login){contributionsCollection(from:$from,to:$to){
   totalCommitContributions totalPullRequestContributions totalPullRequestReviewContributions
   totalIssueContributions totalRepositoryContributions restrictedContributionsCount
-  contributionCalendar{totalContributions}
+  contributionCalendar{totalContributions weeks{contributionDays{date contributionCount contributionLevel}}}
   pullRequestContributions(first:100,after:$prCursor){pageInfo{hasNextPage endCursor}
-   nodes{pullRequest{createdAt mergedAt state repository{nameWithOwner isPrivate}}}}
+   nodes{pullRequest{number title createdAt mergedAt state repository{nameWithOwner isPrivate}}}}
   pullRequestReviewContributions(first:100,after:$rvCursor){pageInfo{hasNextPage endCursor}
    nodes{occurredAt pullRequestReview{state} repository{nameWithOwner isPrivate}}}
   issueContributions(first:100,after:$isCursor){pageInfo{hasNextPage endCursor}
@@ -377,7 +377,7 @@ def github(runner: C.Runner, period, checkouts, warnings, viewer=None):
     if not viewer:
         return {"available": False, "reason": "gh not authenticated"}
     login = viewer["login"]
-    res = {"available": True, "login": login, "totals": [], "prs": [], "reviews": [], "issues": [], "visibility": {}}
+    res = {"available": True, "login": login, "totals": [], "calendar": [], "prs": [], "reviews": [], "issues": [], "visibility": {}}
     for frm, to in _year_chunks(period["start"], period["end"]):
         cursors = {"prCursor": None, "rvCursor": None, "isCursor": None}
         done = {"prCursor": False, "rvCursor": False, "isCursor": False}
@@ -393,6 +393,8 @@ def github(runner: C.Runner, period, checkouts, warnings, viewer=None):
                                                           "totalPullRequestReviewContributions", "totalIssueContributions",
                                                           "totalRepositoryContributions", "restrictedContributionsCount")}
                                      | {"totalContributions": cc["contributionCalendar"]["totalContributions"]})
+                res["calendar"].extend({"date": d["date"], "count": d["contributionCount"], "level": d.get("contributionLevel")}
+                                       for w in cc["contributionCalendar"]["weeks"] for d in w["contributionDays"])
             for key, conn, bucket in (("prCursor", "pullRequestContributions", "prs"),
                                       ("rvCursor", "pullRequestReviewContributions", "reviews"),
                                       ("isCursor", "issueContributions", "issues")):

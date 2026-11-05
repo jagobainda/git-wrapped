@@ -40,7 +40,7 @@ Lo genera `build_dataset.py` a partir de `raw/`. Es determinista: con el mismo `
 | `calendar.busiest_day` | `{date,count,weekday}` | `weekday` 0 = lunes |
 | `calendar.busiest_month` | `{month,commits}` | `month` = `AAAA-MM` |
 | `calendar.months[]` | `{month,commits,active_days,lines_added,lines_deleted}` | |
-| `calendar.active_days_pct` | float | días activos / días del periodo |
+| `calendar.active_days`, `active_days_pct` | int, float | días activos y su porcentaje sobre los días del periodo |
 | `time.by_hour[24]`, `by_weekday[7]`, `punchcard[7][24]` | int[] | lunes primero |
 | `time.night_commits/pct` | | 00:00–05:59 |
 | `time.early_commits/pct` | | 06:00–08:59 |
@@ -75,6 +75,15 @@ Lo genera `build_dataset.py` a partir de `raw/`. Es determinista: con el mismo `
 | `ai.by_month[]`, `ai.first_assisted` | | |
 | `enrichment` | null \| `{github|gitlab|azure: {available,prs_opened,prs_merged,reviews,issues_opened,avg_hours_to_merge,median_hours_to_merge,restricted_contributions?,commit_contributions?,contributions_total?}}` | `contributions_total` = total del calendario del perfil de GitHub (commits, PRs, reviews, issues, repos creados y contribuciones privadas) |
 | `yoy` | null \| `{previous_label,previous_schema,deltas{commits,lines_added,lines_deleted,active_days,repos_active,longest_streak,night_pct,weekend_pct,ai_assisted_pct,conventional_pct: {previous,current,delta,pct}},top_language{previous,current}}` | |
+| `contributions.available` | bool | `true` solo con el enriquecimiento de GitHub; si es `false`, no hay más campos y el wrapped gira en torno a los commits |
+| `contributions.total` | int | total del calendario del perfil de GitHub en el periodo |
+| `contributions.breakdown[]` | `{id,count,share_pct}` | `id` ∈ commits, prs, reviews, issues, repos, private (lo que el calendario cuenta sin desglose); suma `total`, sin las partes a cero |
+| `contributions.non_commit`, `non_commit_pct` | int, float | PRs + reviews + issues, y su peso sobre el total |
+| `contributions.calendar` | como `calendar` (sin `months`) \| null | días con contribuciones de GitHub; incluye `active_days`; `level` es el `contributionLevel` de GitHub (cuartiles), o la regla lineal si el raw no lo trae |
+| `contributions.prs` | `{opened,merged,merge_rate_pct,avg_hours_to_merge,median_hours_to_merge,by_month[{month,opened,merged}],fastest,slowest}` | `fastest`/`slowest`: `{repo,number,title,hours,date}` de PRs mergeadas, solo de repos públicos |
+| `contributions.reviews` | `{total,per_pr,by_state[{state,count}],approved,changes_requested}` | `state` en minúsculas (`approved`, `changes_requested`, `commented`…) |
+| `contributions.issues` | `{opened,closed}` | |
+| `contributions.repos` | `{count,private_hidden,top[{name,prs,merged,reviews}]}` | `top` solo con repos públicos |
 | `insights[]` | `{id,ref,value,baseline,score}` | ver abajo |
 | `warnings[]` | str | repos omitidos, errores de git y `looks automated: …` (repo con ≥ 20 commits tuyos y ≥ 90 % con el mismo asunto al enmascarar los dígitos) |
 
@@ -100,4 +109,7 @@ Es una lista **heurística y determinista** para ayudar a elegir historias. Con 
 | long_break | calendar.longest_break.days | 21 días |
 | marathon_day | calendar.busiest_day.count | 3 × media por día activo |
 | cleaner | borradas/añadidas | 60 % |
+| beyond_commits | contributions.non_commit_pct | 30 % |
+| pr_author | contributions.prs.opened | 40 PRs |
+| reviewer | contributions.reviews.per_pr | 1 review por PR |
 | yoy_* | yoy.deltas.*.pct (valor absoluto) | 25 % |

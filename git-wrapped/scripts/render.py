@@ -35,7 +35,7 @@ TOKEN = re.compile(r"\{\{\{\s*([^{}\s]+)\s*\}\}\}|\{\{>\s*([\w./-]+)\s*\}\}|\{\{
 NPH = re.compile(r"\{([a-z_][\w.\[\]]*)(?:\|(\w+))?\}")
 CARDS = {"card-vertical": (1080, 1920), "card-horizontal": (1200, 630), "card-square": (1080, 1080)}
 STORY_LIMIT = {"card-vertical": 3, "card-square": 2, "card-horizontal": 1}
-NARRATIVE_SECTIONS = ("calendar", "time", "repos", "languages", "highlights", "messages", "collaboration", "ai", "yoy", "enrichment")
+NARRATIVE_SECTIONS = ("calendar", "time", "repos", "languages", "highlights", "messages", "collaboration", "ai", "yoy", "enrichment", "prs")
 
 
 # ============================================================================ formatting
@@ -157,6 +157,28 @@ def iter_blocks(narr: dict):
 
 def _ai_hidden(ds: dict) -> bool:
     return not (ds.get("ai") or {}).get("enabled", True)
+
+
+def _contrib(ds: dict) -> dict | None:
+    """GitHub contributions block when gh was available, else None (the wrapped is about commits)."""
+    c = ds.get("contributions") or {}
+    return c if c.get("available") else None
+
+
+def _calendar_source(ds: dict, strings: dict):
+    """(calendar, unit): GitHub's contribution calendar when available, otherwise the commit one."""
+    c = _contrib(ds)
+    return (c["calendar"], strings["contributions_total"]) if c and c.get("calendar") else (ds["calendar"], strings["commits"])
+
+
+def _enrichment_rows(ds: dict):
+    """Platforms for the 'on the platform' summary; GitHub has its own section when contributions exist."""
+    skip = {"github"} if _contrib(ds) else set()
+    return [(p, d) for p, d in (ds.get("enrichment") or {}).items() if d.get("available") and p not in skip]
+
+
+CONTRIB_COLORS = {"commits": "var(--success)", "prs": "var(--done)", "reviews": "var(--accent)",
+                  "issues": "var(--attention)", "repos": "var(--severe)", "private": "var(--fg-subtle)"}
 
 
 def _ai_paths(block: dict) -> list[str]:
@@ -288,10 +310,11 @@ class Frags:
     def ai_tile(self, layout="stack", alt="repos_active"):
         """AI tile when the AI section is shown; otherwise the `alt` total (repos_active, files_touched)."""
         if not _ai_hidden(self.ds):
-            cls, icon, value, label = "tile ai", "sparkle", self.f.pct(self.ds["ai"]["assisted_pct"]), self.s["ai_assisted"]
-        else:
-            cls, icon, label = "tile", {"repos_active": "repo", "files_touched": "file"}[alt], self.s[alt]
-            value = self.f.int(self.ds["totals"][alt])
+            return self._tile("tile ai", "sparkle", self.f.pct(self.ds["ai"]["assisted_pct"]), self.s["ai_assisted"], layout)
+        icon = {"repos_active": "repo", "files_touched": "file"}[alt]
+        return self._tile("tile", icon, self.f.int(self.ds["totals"][alt]), self.s[alt], layout)
+
+    def _tile(self, cls, icon, value, label, layout="stack"):
         if layout == "stack":
             return f'<div class="{cls}">{self.icon(icon)}{self._num(value)}<span>{esc(label)}</span></div>'
         return f'<div class="{cls}"><span class="lab">{self.icon(icon)}{esc(label)}</span>{self._num(value)}</div>'
@@ -313,7 +336,8 @@ class Frags:
 
     # ---------------------------------------------------------------- heatmap
     def heatmap(self, cell=11, gap=3, labels=True, radius=2, font=10):
-        days = self.ds["calendar"]["days"]
+        cal, unit = _calendar_source(self.ds, self.s)
+        days = cal["days"]
         import datetime as dt
         start = dt.date.fromisoformat(days[0]["date"])
         off = start.weekday()
@@ -335,7 +359,7 @@ class Frags:
             if labels and r == 0 and d["date"][8:10] <= "07" and month != last_m and c < cols - 1:
                 out.append(f'<text x="{x:g}" y="{font:g}" font-size="{font}">{esc(self.s["month_short"][int(month) - 1])}</text>')
                 last_m = month
-            title = f'{d["count"]} {self.s["commits"]} · {self.f.date(d["date"])}'
+            title = f'{d["count"]} {unit} · {self.f.date(d["date"])}'
             out.append(f'<rect class="l{d["level"]}" x="{x:g}" y="{y:g}" width="{cell}" height="{cell}" rx="{radius}"><title>{esc(title)}</title></rect>')
         if labels:
             for r in (0, 2, 4):
@@ -416,7 +440,7 @@ class Frags:
         rows = top[:k]
         rest = sum(l["share_pct"] for l in top[k:])
         if rest > 0:
-            rows = rows + [{"name": "Other", "color": "#8b949e", "share_pct": round(rest, 1), "churn": 0}]
+            rows = rows + [{"name": f"Other ({len(top[k:])})", "color": "#8b949e", "share_pct": round(rest, 1), "churn": 0}]
         return rows
 
     def langbar(self, k=6):
@@ -544,9 +568,7 @@ class Frags:
     def enrichment(self):
         e = self.ds.get("enrichment") or {}
         out = []
-        for plat, d in e.items():
-            if not d.get("available"):
-                continue
+        for plat, d in _enrichment_rows(self.ds):
             label = C.PLATFORM_LABELS.get(plat, plat)
             items = [("pulse", d["contributions_total"], self.s["contributions_total"])] if d.get("contributions_total") is not None else []
             items += [("pr", d["prs_opened"], self.s["prs_opened"]), ("merge", d["prs_merged"], self.s["prs_merged"]),
@@ -556,6 +578,112 @@ class Frags:
                 tiles += f'<div class="tile">{self.icon("clock")}<b>{self.f.hours(d["avg_hours_to_merge"])}</b><span>{esc(self.s["avg_merge"])}</span></div>'
             out.append(f'<h3 class="sub">{esc(label)}</h3><div class="tiles">{tiles}</div>')
         return "".join(out)
+
+    # ---------------------------------------------------------------- contributions (GitHub)
+    def contrib_tiles(self, layout="stack", k=4):
+        """Headline tiles when GitHub contributions are available: total first, then what makes it up."""
+        c = _contrib(self.ds)
+        if not c:
+            return ""
+        parts = {b["id"]: b["count"] for b in c["breakdown"]}
+        cal = c.get("calendar") or self.ds["calendar"]
+        items = [("tile hl", "pulse", c["total"], self.s["contributions_total"]),
+                 ("tile", "commit", self.ds["totals"]["commits"], self.s["commits"]),
+                 ("tile", "pr", parts.get("prs", 0), self.s["contrib_types"]["prs"]),
+                 ("tile", "eye", parts.get("reviews", 0), self.s["reviews"])]
+        if not _ai_hidden(self.ds):
+            items.append(("tile ai", "sparkle", self.f.pct(self.ds["ai"]["assisted_pct"]), self.s["ai_assisted"]))
+        items += [("tile", "issue", parts.get("issues", 0), self.s["contrib_types"]["issues"]),
+                  ("tile", "calendar", cal["active_days"], self.s["active_days"]),
+                  ("tile", "flame", cal["longest_streak"]["days"], self.s["longest_streak"])]
+        return "".join(self._tile(cls, icon, v if isinstance(v, str) else self.f.int(v), lab, layout)
+                       for cls, icon, v, lab in items[:k])
+
+    def contrib_bar(self):
+        c = _contrib(self.ds)
+        if not c:
+            return ""
+        return '<div class="langbar">' + "".join(
+            f'<span style="width:{b["share_pct"]}%;background:{CONTRIB_COLORS[b["id"]]}" '
+            f'title="{esc(self.s["contrib_types"][b["id"]])} {self.f.pct(b["share_pct"])}"></span>' for b in c["breakdown"]) + "</div>"
+
+    def contrib_legend(self, counts=1):
+        c = _contrib(self.ds)
+        if not c:
+            return ""
+        return '<ul class="legend">' + "".join(
+            f'<li><i style="background:{CONTRIB_COLORS[b["id"]]}"></i><b>{esc(self.s["contrib_types"][b["id"]])}</b> '
+            f'<em>{(self.f.int(b["count"]) + " · ") if counts else ""}{self.f.pct(b["share_pct"])}</em></li>' for b in c["breakdown"]) + "</ul>"
+
+    def calendar_facts(self):
+        cal, unit = _calendar_source(self.ds, self.s)
+        bd, streak, gap = cal["busiest_day"], cal["longest_streak"]["days"], cal["longest_break"]["days"]
+        facts = [(f'{self.f.int(streak)} {self.s["days"]}', self.s["longest_streak"]),
+                 (self.f.date(bd["date"]) if bd else self.s["no_data"], f'{self.s["busiest_day"]} · {self.f.int(bd["count"]) if bd else 0} {unit}')]
+        if _contrib(self.ds) is None and self.ds["calendar"]["busiest_month"]:
+            bm = self.ds["calendar"]["busiest_month"]
+            facts.append((self.f.month(bm["month"]), f'{self.s["busiest_month"]} · {self.f.int(bm["commits"])} {self.s["commits"]}'))
+        facts += [(f'{self.f.int(gap)} {self.s["days"]}', self.s["longest_break"]),
+                  (self.f.pct(cal["active_days_pct"]), self.s["active_days"])]
+        return "".join(f'<div class="fact"><b>{esc(v)}</b><span>{esc(lab)}</span></div>' for v, lab in facts)
+
+    def pr_tiles(self):
+        c = _contrib(self.ds)
+        if not c:
+            return ""
+        p, r, i = c["prs"], c["reviews"], c["issues"]
+        hours = lambda v: self.f.hours(v) if v is not None else self.s["no_data"]
+        items = [("pr", self.f.int(p["opened"]), self.s["prs_opened"]), ("merge", self.f.int(p["merged"]), self.s["prs_merged"]),
+                 ("chart", self.f.pct(p["merge_rate_pct"]), self.s["merge_rate"]),
+                 ("clock", hours(p["median_hours_to_merge"]), self.s["median_merge"]),
+                 ("eye", self.f.int(r["total"]), self.s["reviews"]),
+                 ("people", self.f.num1(r["per_pr"]) if r["per_pr"] is not None else self.s["no_data"], self.s["per_pr"]),
+                 ("issue", self.f.int(i["opened"]), self.s["issues_opened"]), ("issue", self.f.int(i["closed"]), self.s["issues_closed"])]
+        return '<div class="tiles small four">' + "".join(self._tile("tile", ic, v, lab) for ic, v, lab in items) + "</div>"
+
+    def prs_chart(self, **kw):
+        c = _contrib(self.ds)
+        if not c:
+            return ""
+        ms = c["prs"]["by_month"]
+        return self.bars([m["opened"] for m in ms], [self.s["month_short"][int(m["month"][5:7]) - 1] for m in ms], **kw)
+
+    def review_states(self):
+        c = _contrib(self.ds)
+        states = c["reviews"]["by_state"] if c else []
+        if not states:
+            return f'<p class="muted">{esc(self.s["no_data"])}</p>'
+        mx = states[0]["count"]
+        return '<ul class="tools">' + "".join(
+            f'<li><span>{self.icon("eye")}{esc(self.s["review_states"].get(st["state"], st["state"]))}</span>'
+            f'<span class="toolbar"><span style="width:{100 * st["count"] / mx:.0f}%"></span></span>'
+            f'<b class="num">{self.f.int(st["count"])}</b></li>' for st in states) + "</ul>"
+
+    def pr_moments(self):
+        c = _contrib(self.ds)
+        if not c:
+            return ""
+        out = []
+        for key, icon in (("fastest", "zap"), ("slowest", "clock")):
+            p = c["prs"][key]
+            if p:
+                out.append(f'<div class="moment"><h4>{self.icon(icon)}{esc(self.s[key + "_pr"])}</h4>'
+                           f'<p class="subject">{esc(p["title"] or "")}</p>'
+                           f'<p class="meta"><span class="mono">#{p["number"]}</span> · {esc(p["repo"])} · {esc(self.f.date(p["date"]))}</p>'
+                           f'<p class="meta"><b>{esc(self.f.hours(p["hours"]))}</b> {esc(self.s["to_merge"])}</p></div>')
+        return f'<div class="moments">{"".join(out)}</div>' if out else ""
+
+    def contrib_repos(self):
+        c = _contrib(self.ds)
+        if not c:
+            return ""
+        out = [f'<tr><td><span class="repo-name">{self.icon("repo")}{esc(r["name"])}</span></td>'
+               f'<td class="num">{self.f.int(r["prs"])}</td><td class="num">{self.f.int(r["merged"])}</td>'
+               f'<td class="num">{self.f.int(r["reviews"])}</td></tr>' for r in c["repos"]["top"]]
+        if c["repos"]["private_hidden"]:
+            note = self.s["private_hidden"].replace("{n}", self.f.int(c["repos"]["private_hidden"]))
+            out.append(f'<tr><td colspan="4" class="muted">{self.icon("lock")} {esc(note)}</td></tr>')
+        return "".join(out) or self._empty_row(4)
 
     # ---------------------------------------------------------------- stories
     def _story_stat(self, st):
@@ -597,11 +725,11 @@ class MdFrags:
 
     def heatmap(self):
         import datetime as dt
-        days = self.ds["calendar"]["days"]
+        days = _calendar_source(self.ds, self.s)[0]["days"]
         start = dt.date.fromisoformat(days[0]["date"])
         off = start.weekday()
         cols = (len(days) + off + 6) // 7
-        grid = [[" "] * cols for _ in range(7)]
+        grid =[[" "] * cols for _ in range(7)]
         chars = "·░▒▓█"
         header = [" "] * (cols + 4)
         last = None
@@ -731,13 +859,11 @@ class MdFrags:
                 "|---|--:|--:|--:|\n" + "\n".join(rows))
 
     def enrichment(self):
-        e = self.ds.get("enrichment") or {}
         rows = []
-        for plat, d in e.items():
-            if d.get("available"):
-                total = self.f.int(d["contributions_total"]) if d.get("contributions_total") is not None else "\u2014"
-                rows.append(f"| {C.PLATFORM_LABELS.get(plat, plat)} | {total} | {d['prs_opened']} | {d['prs_merged']} | {d['reviews']} | {d['issues_opened']} | "
-                            f"{self.f.hours(d['avg_hours_to_merge']) if d.get('avg_hours_to_merge') is not None else '—'} |")
+        for plat, d in _enrichment_rows(self.ds):
+            total = self.f.int(d["contributions_total"]) if d.get("contributions_total") is not None else "\u2014"
+            rows.append(f"| {C.PLATFORM_LABELS.get(plat, plat)} | {total} | {d['prs_opened']} | {d['prs_merged']} | {d['reviews']} | {d['issues_opened']} | "
+                        f"{self.f.hours(d['avg_hours_to_merge']) if d.get('avg_hours_to_merge') is not None else '—'} |")
         if not rows:
             return ""
         return (f"| | {self.s['contributions_total']} | {self.s['prs_opened']} | {self.s['prs_merged']} | {self.s['reviews']} | {self.s['issues_opened']} | {self.s['avg_merge']} |\n"
@@ -781,6 +907,74 @@ class MdFrags:
     def enrichment_section(self):
         table = self.enrichment()
         return f"## 🔀 {self.s['enrichment_title']}\n\n{self._sec('enrichment')}\n\n{table}" if table else ""
+
+    def summary_table(self):
+        """Headline numbers: total contributions and their parts with GitHub, otherwise the commit totals."""
+        c, t = _contrib(self.ds), self.ds["totals"]
+        if c:
+            parts = {b["id"]: b["count"] for b in c["breakdown"]}
+            cells = [("🌐", self.s["contributions_total"], c["total"]), ("🟢", self.s["commits"], t["commits"]),
+                     ("🔀", self.s["contrib_types"]["prs"], parts.get("prs", 0)), ("👀", self.s["reviews"], parts.get("reviews", 0)),
+                     ("🐛", self.s["contrib_types"]["issues"], parts.get("issues", 0)),
+                     ("🔥", self.s["longest_streak"], f"{(c.get('calendar') or self.ds['calendar'])['longest_streak']['days']} {self.s['days']}")]
+        else:
+            cells = [("🟢", self.s["commits"], t["commits"]), ("➕", self.s["lines_added"], t["lines_added"]),
+                     ("➖", self.s["lines_deleted"], t["lines_deleted"]), ("📁", self.s["repos_active"], t["repos_active"]),
+                     ("📅", self.s["active_days"], t["active_days"]),
+                     ("🔥", self.s["longest_streak"], f"{self.ds['calendar']['longest_streak']['days']} {self.s['days']}")]
+        val = lambda v: v if isinstance(v, str) else self.f.int(v)
+        return ("| " + " | ".join(f"{e} {lab}" for e, lab, _ in cells) + " |\n|" + ":-:|" * len(cells) + "\n| "
+                + " | ".join(f"**{val(v)}**" for _, _, v in cells) + " |")
+
+    def calendar_facts(self):
+        cal, unit = _calendar_source(self.ds, self.s)
+        bd = cal["busiest_day"]
+        cells = [(self.s["busiest_day"], f"{self.f.date(bd['date'])} ({self.f.int(bd['count'])} {unit})" if bd else self.s["no_data"])]
+        if not _contrib(self.ds) and self.ds["calendar"]["busiest_month"]:
+            bm = self.ds["calendar"]["busiest_month"]
+            cells.append((self.s["busiest_month"], f"{self.f.month(bm['month'])} ({self.f.int(bm['commits'])})"))
+        cells += [(self.s["longest_streak"], f"{cal['longest_streak']['days']} {self.s['days']}"),
+                  (self.s["longest_break"], f"{cal['longest_break']['days']} {self.s['days']}")]
+        return ("| " + " | ".join(k for k, _ in cells) + " |\n|" + "---|" * len(cells) + "\n| "
+                + " | ".join(v for _, v in cells) + " |")
+
+    def contrib_breakdown(self):
+        c = _contrib(self.ds)
+        if not c:
+            return ""
+        return f"**{self.s['contrib_breakdown']}:** " + " · ".join(
+            f"{self.s['contrib_types'][b['id']]} **{self.f.int(b['count'])}** ({self.f.pct(b['share_pct'])})" for b in c["breakdown"])
+
+    def prs_section(self):
+        c = _contrib(self.ds)
+        if not c:
+            return ""
+        p, r, i = c["prs"], c["reviews"], c["issues"]
+        hours = lambda v: self.f.hours(v) if v is not None else "—"
+        lines = [f"## 🔀 {self.s['prs_title']}", self._sec("prs"),
+                 f"| {self.s['prs_opened']} | {self.s['prs_merged']} | {self.s['merge_rate']} | {self.s['median_merge']} | "
+                 f"{self.s['reviews']} | {self.s['issues_opened']} |\n|:-:|:-:|:-:|:-:|:-:|:-:|\n"
+                 f"| **{self.f.int(p['opened'])}** | **{self.f.int(p['merged'])}** | **{self.f.pct(p['merge_rate_pct'])}** | "
+                 f"**{hours(p['median_hours_to_merge'])}** | **{self.f.int(r['total'])}** | **{self.f.int(i['opened'])}** |"]
+        if any(m["opened"] for m in p["by_month"]):
+            xs = ", ".join(self._q(self.s["month_short"][int(m["month"][5:7]) - 1]) for m in p["by_month"])
+            mx = max(m["opened"] for m in p["by_month"])
+            lines.append("```mermaid\nxychart-beta\n" f"    x-axis [{xs}]\n    y-axis {self._q(self.s['prs_opened'])} 0 --> {mx}\n"
+                         f"    bar [{', '.join(str(m['opened']) for m in p['by_month'])}]\n```")
+        if r["by_state"]:
+            lines.append(f"**{self.s['reviews_by_state']}:** " + " · ".join(
+                f"{self.s['review_states'].get(s['state'], s['state'])} **{self.f.int(s['count'])}**" for s in r["by_state"]))
+        for key, emo in (("fastest", "⚡"), ("slowest", "🐢")):
+            if p[key]:
+                x = p[key]
+                lines.append(f"{emo} **{self.s[key + '_pr']}:** {(x['title'] or '').replace('|', '/')} · `{x['repo']}#{x['number']}` · "
+                             f"{self.f.hours(x['hours'])} {self.s['to_merge']}")
+        if c["repos"]["top"]:
+            rows = "\n".join(f"| {x['name']} | {self.f.int(x['prs'])} | {self.f.int(x['merged'])} | {self.f.int(x['reviews'])} |"
+                             for x in c["repos"]["top"])
+            lines.append(f"<details>\n<summary>{self.s['contrib_repos']}</summary>\n\n| {self.s['repo']} | PRs | {self.s['prs_merged']} | "
+                         f"{self.s['reviews']} |\n|---|--:|--:|--:|\n{rows}\n\n</details>")
+        return "\n\n".join(l for l in lines if l)
 
 
 # ============================================================================ template engine
@@ -964,7 +1158,8 @@ def main():
         "yoy_title": strings["yoy_title"].replace("{prev}", y["previous_label"]) if y else "",
         "method_text": strings["method_text"].replace("{patterns}", str(ds["sources"]["exclusion_patterns"])),
         "hide": {"yoy": "" if y else "hidden",
-                 "enrichment": "" if any(v.get("available") for v in (ds.get("enrichment") or {}).values()) else "hidden",
+                 "enrichment": "" if _enrichment_rows(ds) else "hidden",
+                 "contrib": "" if _contrib(ds) else "hidden", "commits_only": "hidden" if _contrib(ds) else "",
                  "ai": "" if ds["ai"]["assisted_commits"] and not _ai_hidden(ds) else "hidden",
                  "collab": "" if (ds["collaboration"]["coauthors"] or ds["collaboration"]["shared_repo_people"]) else "hidden"},
         "busiest_month": fmt.month(ds["calendar"]["busiest_month"]["month"]) if ds["calendar"]["busiest_month"] else strings["no_data"],

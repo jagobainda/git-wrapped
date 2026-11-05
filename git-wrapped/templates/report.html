@@ -56,6 +56,8 @@ h2.sec .ico { width: 16px; height: 16px; color: var(--fg-muted); }
 .hm-full svg.hm { display: block; min-width: 680px; width: 100%; height: auto; }
 .hm-legend { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--fg-muted); }
 .hm-legend svg { width: 10px; height: 10px; }
+.cbar { margin: 0 0 16px; }
+.cbar .legend { font-size: 12px; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0; border-top: 1px solid var(--border-muted); margin-top: 16px; }
 .fact { padding: 12px 4px 0; }
 .fact b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
@@ -102,7 +104,7 @@ h4.mini { font-size: 12px; font-weight: 600; color: var(--fg-muted); text-transf
 .toolbar span { display: block; height: 100%; background: var(--done); }
 h3.sub { font-size: 13px; margin: 0 0 8px; }
 .tiles.small { margin: 0 0 12px; } .tiles.small b { --num-size: 20px; }
-.hidden { display: none !important; }
+.tiles.four { grid-template-columns: repeat(4, 1fr); }
 footer.method { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--border-muted); color: var(--fg-muted); font-size: 12px; }
 footer.method p { margin: 4px 0; }
 @media (max-width: 760px) {
@@ -110,6 +112,7 @@ footer.method p { margin: 4px 0; }
   .masthead .avatar { width: 72px; height: 72px; }
   h1.title { font-size: 24px; }
   .grid2, .ai-row { grid-template-columns: 1fr; }
+  .tiles.four { grid-template-columns: repeat(2, 1fr); }
   .tools li { grid-template-columns: 120px 1fr 32px; }
   .intro { font-size: 16px; }
 }
@@ -134,7 +137,8 @@ footer.method p { margin: 4px 0; }
 
   <p class="intro">{{n.intro}}</p>
 
-  <section class="tiles">
+  <section class="tiles {{meta.hide.contrib}}">{{{frag.contrib_tiles:layout=stack,k=7}}}</section>
+  <section class="tiles {{meta.hide.commits_only}}">
     <div class="tile hl">{{{icon.commit}}}{{{frag.num:path=totals.commits}}}<span>{{t.commits}}</span></div>
     <div class="tile">{{{icon.plus}}}{{{frag.num:path=totals.lines_added,cls=add}}}<span>{{t.lines_added}}</span></div>
     <div class="tile">{{{icon.minus}}}{{{frag.num:path=totals.lines_deleted,cls=del}}}<span>{{t.lines_deleted}}</span></div>
@@ -152,20 +156,34 @@ footer.method p { margin: 4px 0; }
     <div class="Box-header"><h3>{{n.sections.calendar.headline}}</h3>{{{frag.heatmap_legend}}}</div>
     <div class="Box-body">
       <p class="lede">{{n.sections.calendar.text}}</p>
+      <div class="cbar {{meta.hide.contrib}}"><h4 class="mini">{{t.contrib_breakdown}}</h4>{{{frag.contrib_bar}}}{{{frag.contrib_legend}}}</div>
       <div class="scroll hm-full">{{{frag.heatmap:cell=11,gap=3,font=10,radius=2}}}</div>
-      <div class="facts">
-        <div class="fact"><b>{{d.calendar.longest_streak.days}} {{t.days}}</b><span>{{t.longest_streak}}</span></div>
-        <div class="fact"><b>{{meta.busiest_day}}</b><span>{{t.busiest_day}} · {{d.calendar.busiest_day.count}} {{t.commits}}</span></div>
-        <div class="fact"><b>{{meta.busiest_month}}</b><span>{{t.busiest_month}} · {{d.calendar.busiest_month.commits}} {{t.commits}}</span></div>
-        <div class="fact"><b>{{d.calendar.longest_break.days}} {{t.days}}</b><span>{{t.longest_break}}</span></div>
-        <div class="fact"><b>{{d.calendar.active_days_pct}}</b><span>{{t.active_days}}</span></div>
-      </div>
+      <div class="facts">{{{frag.calendar_facts}}}</div>
     </div>
   </section>
   <section class="Box">
     <div class="Box-header"><h3>{{t.by_month}}</h3><p>{{t.busiest_month}}: {{meta.busiest_month}}</p></div>
     <div class="Box-body">{{{frag.months_chart:w=960,h=170}}}</div>
   </section>
+
+  <div class="{{meta.hide.contrib}}">
+    <h2 class="sec">{{{icon.pr}}}{{t.prs_title}}</h2>
+    <section class="Box">
+      <div class="Box-header"><h3>{{n.sections.prs.headline}}</h3><p>{{n.sections.prs.text}}</p></div>
+      <div class="Box-body">
+        {{{frag.pr_tiles}}}
+        <div class="grid2">
+          <div><h4 class="mini">{{t.prs_by_month}}</h4>{{{frag.prs_chart:w=480,h=150}}}</div>
+          <div><h4 class="mini">{{t.reviews_by_state}}</h4>{{{frag.review_states}}}</div>
+        </div>
+        <div style="margin-top:16px">{{{frag.pr_moments}}}</div>
+      </div>
+      <div class="scroll"><table class="table">
+        <thead><tr><th>{{t.contrib_repos}}</th><th class="num">PRs</th><th class="num">{{t.prs_merged}}</th><th class="num">{{t.reviews}}</th></tr></thead>
+        <tbody>{{{frag.contrib_repos}}}</tbody>
+      </table></div>
+    </section>
+  </div>
 
   <h2 class="sec">{{{icon.clock}}}{{t.time_title}}</h2>
   <section class="Box">

@@ -12,9 +12,7 @@
 
 > {{n.intro}}
 
-| 🟢 {{t.commits}} | ➕ {{t.lines_added}} | ➖ {{t.lines_deleted}} | 📁 {{t.repos_active}} | 📅 {{t.active_days}} | 🔥 {{t.longest_streak}} |
-|:-:|:-:|:-:|:-:|:-:|:-:|
-| **{{d.totals.commits}}** | **{{d.totals.lines_added}}** | **{{d.totals.lines_deleted}}** | **{{d.totals.repos_active}}** | **{{d.totals.active_days}}** | **{{d.calendar.longest_streak.days}} {{t.days}}** |
+{{{md.summary_table}}}
 
 ## ✨ {{t.stories_title}}
 
@@ -24,13 +22,15 @@
 
 **{{n.sections.calendar.headline}}** {{n.sections.calendar.text}}
 
+{{{md.contrib_breakdown}}}
+
 {{{md.heatmap}}}
 
-| {{t.busiest_day}} | {{t.busiest_month}} | {{t.longest_streak}} | {{t.longest_break}} |
-|---|---|---|---|
-| {{meta.busiest_day}} ({{d.calendar.busiest_day.count}}) | {{meta.busiest_month}} ({{d.calendar.busiest_month.commits}}) | {{d.calendar.longest_streak.days}} {{t.days}} | {{d.calendar.longest_break.days}} {{t.days}} |
+{{{md.calendar_facts}}}
 
 {{{md.months_chart}}}
+
+{{{md.prs_section}}}
 
 ## ⏰ {{t.time_title}}
 

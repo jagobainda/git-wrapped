@@ -321,6 +321,67 @@ class Pipeline(unittest.TestCase):
         self.assertIn("repos activos", (outdir / "card-square-dark.html").read_text(encoding="utf-8"))
         self.assertNotIn("\U0001f916", (outdir / "report.md").read_text(encoding="utf-8"))
 
+    def test_github_contributions(self):
+        """With gh data the wrapped leads with total contributions; private PR details stay out."""
+        raw = self.tmp / "gh-raw"
+        shutil.copytree(self.out / "raw", raw)
+        repo = lambda name, private: {"nameWithOwner": name, "isPrivate": private}
+        pr = lambda n, title, created, merged, r: {"pullRequest": {"number": n, "title": title, "createdAt": created, "mergedAt": merged,
+                                                                    "state": "MERGED" if merged else "OPEN", "repository": r}}
+        alpha, beta = repo("acme/alpha", False), repo("team/beta", True)
+        gh = {"available": True, "login": "ana", "visibility": {},
+              "totals": [{"totalCommitContributions": 20, "totalPullRequestContributions": 3, "totalPullRequestReviewContributions": 4,
+                          "totalIssueContributions": 1, "totalRepositoryContributions": 0, "restrictedContributionsCount": 5,
+                          "totalContributions": 33}],
+              "calendar": [{"date": "2025-12-31", "count": 9}, {"date": "2026-03-01", "count": 2},
+                           {"date": "2026-03-02", "count": 5}, {"date": "2026-03-03", "count": 1, "level": "THIRD_QUARTILE"}],
+              "prs": [pr(7, "Add login", "2026-03-01T10:00:00Z", "2026-03-01T12:00:00Z", alpha),
+                      pr(9, "Secret feature", "2026-04-01T10:00:00Z", "2026-04-03T10:00:00Z", beta),
+                      pr(8, "WIP", "2026-05-01T10:00:00Z", None, alpha)],
+              "reviews": [{"occurredAt": "2026-03-05T10:00:00Z", "pullRequestReview": {"state": "APPROVED"}, "repository": alpha}] * 3
+                         + [{"occurredAt": "2026-03-06T10:00:00Z", "pullRequestReview": {"state": "CHANGES_REQUESTED"}, "repository": beta}],
+              "issues": [{"issue": {"createdAt": "2026-06-01T00:00:00Z", "closedAt": "2026-06-02T00:00:00Z", "repository": alpha}}]}
+        C.write_json(raw / "enrich.json", {"github": gh})
+        manifest = C.read_json(raw / "manifest.json")
+        C.write_json(raw / "manifest.json", manifest | {"enrichment_file": "enrich.json"})
+        ds_path = self.tmp / "gh-dataset.json"
+        run_script(self.env, SCRIPTS / "build_dataset.py", "--config", self.cfg2026, "--raw", raw, "--out", ds_path)
+        c = json.loads(ds_path.read_text(encoding="utf-8"))["contributions"]
+        self.assertEqual((c["total"], c["non_commit"], c["non_commit_pct"]), (33, 8, 24.2))
+        self.assertEqual([(b["id"], b["count"]) for b in c["breakdown"]],
+                         [("commits", 20), ("prs", 3), ("reviews", 4), ("issues", 1), ("private", 5)])
+        self.assertEqual((c["calendar"]["active_days"], c["calendar"]["longest_streak"]["days"], c["calendar"]["busiest_day"]["count"]), (3, 3, 5))
+        levels = {d["date"]: d["level"] for d in c["calendar"]["days"]}
+        self.assertEqual((levels["2026-03-03"], levels["2026-03-01"]), (3, 2))   # GitHub's level wins; linear rule without it
+        p = c["prs"]
+        self.assertEqual((p["opened"], p["merged"], p["merge_rate_pct"], p["median_hours_to_merge"]), (3, 2, 66.7, 25.0))
+        self.assertEqual((p["fastest"]["number"], p["fastest"]["hours"], p["slowest"]), (7, 2.0, None))   # private PR #9 not quoted
+        self.assertEqual((c["reviews"]["total"], c["reviews"]["per_pr"], c["reviews"]["approved"]), (4, 1.33, 3))
+        self.assertEqual((c["repos"]["top"], c["repos"]["private_hidden"]),
+                         ([{"name": "acme/alpha", "prs": 2, "merged": 1, "reviews": 3}], 1))
+
+        n = self._narrative()
+        n["sections"]["prs"] = {"headline": "PRs", "text": "{contributions.prs.opened} PRs abiertas.", "refs": ["contributions.prs.opened"]}
+        npath, outdir = self.tmp / "narrative.gh.json", self.tmp / "out-gh"
+        npath.write_text(json.dumps(n), encoding="utf-8")
+        self._render("--no-png", "--dataset", ds_path, "--narrative", npath, "--out", outdir)
+        report = (outdir / "report.html").read_text(encoding="utf-8")
+        self.assertIn("Pull requests y reviews", report)
+        self.assertIn("Add login", report)
+        self.assertIn("3 PRs abiertas.", report)
+        self.assertIn("5 contribuciones · 2 de marzo", report)                 # heatmap follows GitHub's calendar
+        card = (outdir / "card-vertical-dark.html").read_text(encoding="utf-8")
+        self.assertIn('<div class="tile hl"><svg', card)
+        self.assertIn('style="--len:2">33</b><span>contribuciones</span>', card)
+        md = (outdir / "report.md").read_text(encoding="utf-8")
+        self.assertIn("| **33** |", md)
+        self.assertIn("## 🔀 Pull requests y reviews", md)
+        self.assertNotIn("En la plataforma", md)                                 # GitHub already has its own section
+        for name in ("report.html", "report.md", "card-vertical-dark.html"):
+            text = (outdir / name).read_text(encoding="utf-8")
+            for leak in ("Secret feature", "team/beta"):
+                self.assertNotIn(leak, text, f"{name} leaks '{leak}'")
+
     def test_render_english_and_png(self):
         import render
         cfg = json.loads(self.cfg2026.read_text(encoding="utf-8"))

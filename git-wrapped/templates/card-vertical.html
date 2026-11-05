@@ -38,6 +38,10 @@ html, body { width: 1080px; height: 1920px; overflow: hidden; }
 .hm-wrap svg.hm { width: 100%; height: auto; display: block; }
 .hm-legend { display: inline-flex; align-items: center; gap: 6px; font-size: 22px; color: var(--fg-muted); }
 .hm-legend svg { width: 20px; height: 20px; }
+.cbar { margin-top: 14px; padding-top: 14px; border-top: 2px solid var(--border-muted); }
+.cbar .langbar { height: 14px; border-radius: 7px; gap: 3px; }
+.cbar .legend { font-size: 21px; gap: 6px 22px; margin-top: 12px; }
+.cbar .legend i { width: 14px; height: 14px; }
 .langs { padding: 24px 28px; }
 .langs h3 { margin: 0; font-size: 28px; font-weight: 600; }
 .langs .sec-head { margin-bottom: 20px; }
@@ -76,9 +80,10 @@ html, body { width: 1080px; height: 1920px; overflow: hidden; }
     </div>
   </section>
 
-  <p class="tagline">{{n.tagline}}</p>
+  <p class="tagline {{meta.hide.commits_only}}">{{n.tagline}}</p>
 
-  <section class="tiles">
+  <section class="tiles {{meta.hide.contrib}}">{{{frag.contrib_tiles:layout=stack,k=6}}}</section>
+  <section class="tiles {{meta.hide.commits_only}}">
     <div class="tile hl">{{{icon.commit}}}{{{frag.num:path=totals.commits}}}<span>{{t.commits}}</span></div>
     <div class="tile">{{{icon.calendar}}}{{{frag.num:path=totals.active_days}}}<span>{{t.active_days}}</span></div>
     <div class="tile">{{{icon.flame}}}{{{frag.num:path=calendar.longest_streak.days}}}<span>{{t.longest_streak}}</span></div>
@@ -89,7 +94,8 @@ html, body { width: 1080px; height: 1920px; overflow: hidden; }
 
   <section>
     <div class="sec-head"><h2>{{t.contributions}}</h2>{{{frag.heatmap_legend}}}</div>
-    <div class="box hmbox"><div class="hm-wrap">{{{frag.heatmap:cell=13,gap=3,font=17,radius=3}}}</div></div>
+    <div class="box hmbox"><div class="hm-wrap">{{{frag.heatmap:cell=13,gap=3,font=17,radius=3}}}</div>
+      <div class="cbar {{meta.hide.contrib}}">{{{frag.contrib_bar}}}{{{frag.contrib_legend:counts=0}}}</div></div>
   </section>
 
   <section class="box langs">
@@ -105,5 +111,8 @@ html, body { width: 1080px; height: 1920px; overflow: hidden; }
     <span>{{{icon.trophy}}} <span class="mono">{{meta.top_repo}}</span></span>
   </footer>
 </main>
+<script>
+{{> fit.js}}
+</script>
 </body>
 </html>

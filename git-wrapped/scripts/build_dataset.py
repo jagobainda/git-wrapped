@@ -233,6 +233,7 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
         "collaboration": _collab(user, others, other_names, coauthored_by_you, identity, ai, projects, hidden, people),
         "ai": _ai(user, ai) | {"enabled": show_ai},
         "enrichment": _enrichment(enrich, period),
+        "contributions": _contributions(enrich, period, cfg["privacy"]["anonymize_private"], public_cfg),
     }
     ds["yoy"] = _yoy(ds, previous, show_ai)
     ds["insights"] = _insights(ds, show_ai)
@@ -303,14 +304,32 @@ def _totals(user, merges):
 
 
 def _calendar(period, user):
+    out = _day_stats(period, Counter(u["date"] for u in user))
+    months = []
+    for key in _months(period):
+        mu = [u for u in user if u["date"].startswith(key)]
+        months.append({"month": key, "commits": len(mu), "active_days": len({u["date"] for u in mu}),
+                       "lines_added": sum(u["added"] for u in mu), "lines_deleted": sum(u["deleted"] for u in mu)})
+    bm = sorted(months, key=lambda x: (-x["commits"], x["month"]))[0] if months and user else None
+    out["busiest_month"] = {"month": bm["month"], "commits": bm["commits"]} if bm else None
+    out["months"] = months
+    return out
+
+
+GH_LEVELS = {"NONE": 0, "FIRST_QUARTILE": 1, "SECOND_QUARTILE": 2, "THIRD_QUARTILE": 3, "FOURTH_QUARTILE": 4}
+
+
+def _day_stats(period, counts, levels=None):
+    """GitHub-like calendar for {date: count} (days > 0 only): levels, streak, longest break, busiest day.
+    `levels` ({date: 0-4}) are GitHub's own intensities; without them the level is linear on the max day."""
     s, e = dt.date.fromisoformat(period["start"]), dt.date.fromisoformat(period["end"])
-    counts = Counter(u["date"] for u in user)
     mx = max(counts.values()) if counts else 0
     days, d = [], s
     while d <= e:
         k = d.isoformat()
         c = counts.get(k, 0)
-        days.append({"date": k, "count": c, "level": 0 if c == 0 else min(4, math.ceil(4 * c / mx))})
+        lv = levels[k] if levels and k in levels else 0 if c == 0 else min(4, math.ceil(4 * c / mx))
+        days.append({"date": k, "count": c, "level": lv})
         d += dt.timedelta(days=1)
     best = cur = None
     gap_best = None
@@ -331,24 +350,14 @@ def _calendar(period, user):
         else:
             run_len = 0
     busiest = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0] if counts else None
-    months = []
-    m = dt.date(s.year, s.month, 1)
-    while m <= e:
-        key = m.strftime("%Y-%m")
-        mu = [u for u in user if u["date"].startswith(key)]
-        months.append({"month": key, "commits": len(mu), "active_days": len({u["date"] for u in mu}),
-                       "lines_added": sum(u["added"] for u in mu), "lines_deleted": sum(u["deleted"] for u in mu)})
-        m = dt.date(m.year + (m.month == 12), m.month % 12 + 1, 1)
-    bm = sorted(months, key=lambda x: (-x["commits"], x["month"]))[0] if months and user else None
     return {
         "days": days, "max_day_count": mx,
-        "level_rule": "level = ceil(4*count/max_day_count), 0 when count = 0",
+        "level_rule": "level = GitHub contributionLevel (quartiles)" if levels
+                      else "level = ceil(4*count/max_day_count), 0 when count = 0",
         "longest_streak": best or {"days": 0, "start": None, "end": None},
         "longest_break": gap_best or {"days": 0, "after": None, "before": None},
         "busiest_day": {"date": busiest[0], "count": busiest[1], "weekday": dt.date.fromisoformat(busiest[0]).weekday()} if busiest else None,
-        "busiest_month": {"month": bm["month"], "commits": bm["commits"]} if bm else None,
-        "months": months,
-        "active_days_pct": pct(len(counts), len(days)),
+        "active_days": len(counts), "active_days_pct": pct(len(counts), len(days)),
     }
 
 
@@ -587,11 +596,92 @@ def _enrichment(enrich, period):
     return out
 
 
+CONTRIB_PARTS = (("commits", "totalCommitContributions"), ("prs", "totalPullRequestContributions"),
+                 ("reviews", "totalPullRequestReviewContributions"), ("issues", "totalIssueContributions"),
+                 ("repos", "totalRepositoryContributions"))
+
+
+def _contributions(enrich, period, anonymize, public_cfg):
+    """Everything GitHub counts as a contribution. Totals and the breakdown come from GitHub's own
+    counters (so they add up to the profile total); PR/review/issue details from the paginated lists.
+    Titles and repo names of private repos only with anonymize off (aggregate counts always)."""
+    g = (enrich or {}).get("github") or {}
+    if not g.get("available") or not g.get("totals"):
+        return {"available": False}
+    inp = lambda s: bool(s) and period["start"] <= s[:10] <= period["end"]
+    total = sum(t.get("totalContributions", 0) for t in g["totals"])
+    parts = [(k, sum(t.get(f, 0) for t in g["totals"])) for k, f in CONTRIB_PARTS]
+    parts.append(("private", max(0, total - sum(v for _, v in parts))))   # counted by the calendar, no detail
+    base = sum(v for _, v in parts)
+    breakdown = [{"id": k, "count": v, "share_pct": pct(v, base)} for k, v in parts if v]
+    non_commit = sum(v for k, v in parts if k in ("prs", "reviews", "issues"))
+
+    def repo(node):
+        return (node.get("repository") or {}).get("nameWithOwner") or ""
+
+    def shown(node):
+        r = node.get("repository") or {}
+        name = repo(node).lower()
+        return not anonymize or r.get("isPrivate") is False or name in public_cfg or name.split("/")[-1] in public_cfg
+
+    prs = [p for p in ((p.get("pullRequest") or p) for p in g.get("prs", [])) if inp(p.get("createdAt"))]
+    merged = [p for p in prs if p.get("mergedAt")]
+    for p in merged:
+        p["hours"] = round((iso_to_utc(p["mergedAt"].replace("Z", "+00:00"))
+                            - iso_to_utc(p["createdAt"].replace("Z", "+00:00"))).total_seconds() / 3600, 1)
+    hours = sorted(p["hours"] for p in merged)
+    by_month = [{"month": m, "opened": sum(1 for p in prs if p["createdAt"][:7] == m),
+                 "merged": sum(1 for p in merged if p["mergedAt"][:7] == m)} for m in _months(period)]
+    reviews = [r for r in g.get("reviews", []) if inp(r.get("occurredAt"))]
+    issues = [(i.get("issue") or i) for i in g.get("issues", []) if inp((i.get("issue") or i).get("createdAt"))]
+
+    per_repo = defaultdict(lambda: {"prs": 0, "merged": 0, "reviews": 0})
+    for p in prs:
+        per_repo[repo(p)]["prs"] += 1
+        per_repo[repo(p)]["merged"] += bool(p.get("mergedAt"))
+    for r in reviews:
+        per_repo[repo(r)]["reviews"] += 1
+    visible = {repo(n) for n in prs + reviews if shown(n)}
+    top_repos = sorted(({"name": k} | v for k, v in per_repo.items() if k in visible),
+                       key=lambda r: (-(r["prs"] + r["reviews"]), r["name"].lower()))
+    ref = lambda p: {"repo": repo(p), "number": p.get("number"), "title": p.get("title"), "hours": p["hours"],
+                     "date": p["createdAt"][:10]}
+    public_merged = sorted((p for p in merged if shown(p)), key=lambda p: (p["hours"], p["createdAt"]))
+    states = Counter(((r.get("pullRequestReview") or {}).get("state") or "COMMENTED").lower() for r in reviews)
+    cal_counts = {d["date"]: d["count"] for d in g.get("calendar", []) if inp(d["date"]) and d["count"]}
+    cal_levels = {d["date"]: GH_LEVELS[d["level"]] for d in g.get("calendar", []) if d.get("level") in GH_LEVELS}
+    return {
+        "available": True, "source": "github", "login": g.get("login"),
+        "total": total, "breakdown": breakdown, "non_commit": non_commit, "non_commit_pct": pct(non_commit, total),
+        "calendar": _day_stats(period, cal_counts, cal_levels) if g.get("calendar") else None,
+        "prs": {"opened": len(prs), "merged": len(merged), "merge_rate_pct": pct(len(merged), len(prs)),
+                "avg_hours_to_merge": round(statistics.mean(hours), 1) if hours else None,
+                "median_hours_to_merge": round(statistics.median(hours), 1) if hours else None,
+                "by_month": by_month, "fastest": ref(public_merged[0]) if public_merged else None,
+                "slowest": ref(public_merged[-1]) if len(public_merged) > 1 else None},
+        "reviews": {"total": len(reviews), "per_pr": round(len(reviews) / len(prs), 2) if prs else None,
+                    "by_state": [{"state": s, "count": c} for s, c in sorted(states.items(), key=lambda kv: (-kv[1], kv[0]))],
+                    "approved": states.get("approved", 0), "changes_requested": states.get("changes_requested", 0)},
+        "issues": {"opened": len(issues), "closed": sum(1 for i in issues if i.get("closedAt"))},
+        "repos": {"count": len(per_repo), "private_hidden": len(set(per_repo) - visible), "top": top_repos[:8]},
+    }
+
+
+def _months(period) -> list[str]:
+    s, e = dt.date.fromisoformat(period["start"]), dt.date.fromisoformat(period["end"])
+    m, out = dt.date(s.year, s.month, 1), []
+    while m <= e:
+        out.append(m.strftime("%Y-%m"))
+        m = dt.date(m.year + (m.month == 12), m.month % 12 + 1, 1)
+    return out
+
+
 YOY_KEYS = [("commits", "totals.commits"), ("lines_added", "totals.lines_added"), ("lines_deleted", "totals.lines_deleted"),
             ("active_days", "totals.active_days"), ("repos_active", "totals.repos_active"),
             ("longest_streak", "calendar.longest_streak.days"), ("night_pct", "time.night_pct"),
             ("weekend_pct", "time.weekend_pct"), ("ai_assisted_pct", "ai.assisted_pct"),
-            ("conventional_pct", "messages.conventional_pct")]
+            ("conventional_pct", "messages.conventional_pct"), ("contributions", "contributions.total"),
+            ("prs_opened", "contributions.prs.opened"), ("reviews", "contributions.reviews.total")]
 
 
 def get_path(d, path):
@@ -635,6 +725,8 @@ INSIGHTS = [
     ("explorer", "totals.repos_active", 5), ("big_commit", "highlights.biggest_commit.churn", 1000),
     ("social", "collaboration.coauthor_count", 2), ("team_player", "collaboration.people_count", 5),
     ("long_break", "calendar.longest_break.days", 21),
+    ("beyond_commits", "contributions.non_commit_pct", 30), ("pr_author", "contributions.prs.opened", 40),
+    ("reviewer", "contributions.reviews.per_pr", 1),
 ]
 
 
@@ -655,7 +747,7 @@ def _insights(ds, show_ai):
         r = round(100.0 * t["lines_deleted"] / t["lines_added"], 1)
         rows.append({"id": "cleaner", "ref": "totals.lines_deleted", "value": r, "baseline": 60, "score": round(r / 60, 2)})
     if ds.get("yoy"):
-        for key in ("commits", "active_days", "ai_assisted_pct", "night_pct"):  # ai only when shown (see _yoy)
+        for key in ("commits", "active_days", "ai_assisted_pct", "night_pct", "contributions"):  # ai only when shown (see _yoy)
             dd = ds["yoy"]["deltas"].get(key)
             if dd and dd.get("pct") is not None:
                 rows.append({"id": f"yoy_{key}", "ref": f"yoy.deltas.{key}.pct", "value": dd["pct"],

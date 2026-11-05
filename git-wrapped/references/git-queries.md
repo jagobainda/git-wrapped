@@ -114,15 +114,17 @@ query($login:String!,$from:DateTime!,$to:DateTime!,$prCursor:String,$rvCursor:St
   rateLimit{cost remaining}
   user(login:$login){ contributionsCollection(from:$from,to:$to){
     totalCommitContributions totalPullRequestContributions totalPullRequestReviewContributions
-    totalIssueContributions restrictedContributionsCount
+    totalIssueContributions totalRepositoryContributions restrictedContributionsCount
+    contributionCalendar{totalContributions weeks{contributionDays{date contributionCount contributionLevel}}}
     pullRequestContributions(first:100,after:$prCursor){pageInfo{hasNextPage endCursor}
-      nodes{pullRequest{createdAt mergedAt state repository{nameWithOwner isPrivate}}}}
+      nodes{pullRequest{number title createdAt mergedAt state repository{nameWithOwner isPrivate}}}}
     pullRequestReviewContributions(first:100,after:$rvCursor){pageInfo{hasNextPage endCursor}
       nodes{occurredAt pullRequestReview{state} repository{nameWithOwner isPrivate}}}
     issueContributions(first:100,after:$isCursor){pageInfo{hasNextPage endCursor}
       nodes{issue{createdAt closedAt state repository{nameWithOwner isPrivate}}}}
 }}}
 ```
+- `contributionCalendar` da el total del perfil y las contribuciones de cada día: es el mapa de actividad de las tarjetas cuando hay GitHub.
 - `contributionsCollection` admite **un año como máximo** entre `from` y `to`. Para rangos más largos se trocea.
 - Paginación: las tres conexiones avanzan con su propio cursor. Cuando una se agota, su cursor deja de cambiar y la query se repite hasta que las tres tienen `hasNextPage=false`. Cada página cuesta 1 punto.
 - La visibilidad de los repos (`isPrivate`) se consulta en una sola query con alias (`r0: repository(owner:…,name:…){isPrivate}`), en lotes de 50.

@@ -25,6 +25,14 @@
     "enrichment_title": "En la plataforma", "contributions_total": "contribuciones", "prs_opened": "PRs abiertas", "prs_merged": "PRs mergeadas",
     "reviews": "reviews", "issues_opened": "issues abiertas", "avg_merge": "tiempo medio hasta merge",
     "median_merge": "mediana hasta merge", "hours": "h",
+    "prs_title": "Pull requests y reviews", "prs_by_month": "PRs abiertas por mes", "reviews_by_state": "Reviews por resultado",
+    "merge_rate": "tasa de merge", "fastest_pr": "PR más rápida", "slowest_pr": "PR más lenta", "issues_closed": "issues cerradas",
+    "per_pr": "reviews por PR", "contrib_breakdown": "Reparto de contribuciones", "contrib_repos": "Dónde contribuiste",
+    "to_merge": "hasta el merge",
+    "contrib_types": {"commits": "commits", "prs": "pull requests", "reviews": "reviews", "issues": "issues",
+      "repos": "repos creados", "private": "privadas"},
+    "review_states": {"approved": "aprobadas", "changes_requested": "cambios pedidos", "commented": "comentadas",
+      "dismissed": "descartadas", "pending": "pendientes"},
     "methodology": "Metodología", "generated_by": "Generado con git-wrapped",
     "method_text": "Datos extraídos con consultas Git de solo lectura. Commits deduplicados por hash; horas en la zona horaria de cada commit; se excluyen lockfiles, dependencias, minificados, generados y binarios ({patterns} patrones).",
     "repos_scanned": "repos analizados", "theme_toggle": "Cambiar tema",
@@ -37,7 +45,8 @@
     "yoy_metrics": {"commits": "Commits", "lines_added": "Líneas añadidas", "lines_deleted": "Líneas borradas",
       "active_days": "Días activos", "repos_active": "Repos activos", "longest_streak": "Racha más larga",
       "night_pct": "% nocturno", "weekend_pct": "% fin de semana", "ai_assisted_pct": "% con IA",
-      "conventional_pct": "% Conventional"}
+      "conventional_pct": "% Conventional", "contributions": "Contribuciones", "prs_opened": "PRs abiertas",
+      "reviews": "Reviews"}
   },
   "en": {
     "wrapped": "Wrapped", "year_in_code": "Your year in code", "commits": "commits", "commit": "commit",
@@ -65,6 +74,14 @@
     "enrichment_title": "On the platform", "contributions_total": "contributions", "prs_opened": "PRs opened", "prs_merged": "PRs merged",
     "reviews": "reviews", "issues_opened": "issues opened", "avg_merge": "average time to merge",
     "median_merge": "median time to merge", "hours": "h",
+    "prs_title": "Pull requests & reviews", "prs_by_month": "PRs opened per month", "reviews_by_state": "Reviews by outcome",
+    "merge_rate": "merge rate", "fastest_pr": "Fastest PR", "slowest_pr": "Slowest PR", "issues_closed": "issues closed",
+    "per_pr": "reviews per PR", "contrib_breakdown": "Contribution breakdown", "contrib_repos": "Where you contributed",
+    "to_merge": "to merge",
+    "contrib_types": {"commits": "commits", "prs": "pull requests", "reviews": "reviews", "issues": "issues",
+      "repos": "repos created", "private": "private"},
+    "review_states": {"approved": "approved", "changes_requested": "changes requested", "commented": "commented",
+      "dismissed": "dismissed", "pending": "pending"},
     "methodology": "Methodology", "generated_by": "Generated with git-wrapped",
     "method_text": "Data extracted with read-only Git queries. Commits de-duplicated by hash; hours in each commit's own time zone; lockfiles, dependencies, minified, generated and binary files ({patterns} patterns) are excluded.",
     "repos_scanned": "repos scanned", "theme_toggle": "Toggle theme",
@@ -77,6 +94,7 @@
     "yoy_metrics": {"commits": "Commits", "lines_added": "Lines added", "lines_deleted": "Lines deleted",
       "active_days": "Active days", "repos_active": "Active repos", "longest_streak": "Longest streak",
       "night_pct": "% at night", "weekend_pct": "% weekend", "ai_assisted_pct": "% with AI",
-      "conventional_pct": "% Conventional"}
+      "conventional_pct": "% Conventional", "contributions": "Contributions", "prs_opened": "PRs opened",
+      "reviews": "Reviews"}
   }
 }
