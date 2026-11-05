@@ -570,6 +570,20 @@ class Helpers(unittest.TestCase):
         self.assertEqual(len(warnings), 1)
         self.assertIn("me/counter", warnings[0])
 
+    def test_collab_merges_emails_of_one_github_login(self):
+        from collections import Counter
+        from build_dataset import _collab, AIDetector
+        people = {"elia@ponz.io": {"login": "Schemen", "avatar_file": "avatars/schemen.png", "avatar_url": "u"},
+                  "schemen@users.noreply.github.com": {"login": "schemen", "avatar_file": "avatars/schemen.png", "avatar_url": "u"}}
+        others = {"elia@ponz.io": Counter(p=5), "schemen@users.noreply.github.com": Counter(p=5), "ann@x.io": Counter(p=1)}
+        names = {"elia@ponz.io": Counter(Schemen=5), "schemen@users.noreply.github.com": Counter(Schemen=5), "ann@x.io": Counter(Ann=1)}
+        trailers = ["Co-authored-by: Schemen <elia@ponz.io>", "Co-authored-by: Schemen <schemen@users.noreply.github.com>"]
+        user = [{"project": "p", "trailers": trailers}, {"project": "p", "trailers": trailers[1:]}]
+        c = _collab(user, others, names, 0, C.Identity(["me@x.io"], []), AIDetector([]), {"p": {"name": "p"}}, set(), people)
+        self.assertEqual([(s["name"], s["their_commits"], s["login"]) for s in c["shared_repo_people"]],
+                         [("Schemen", 10, "Schemen"), ("Ann", 1, None)])
+        self.assertEqual((c["people_count"], c["coauthor_count"], c["coauthors"][0]["commits"]), (2, 1, 2))
+
 
     def test_rename(self):
         self.assertEqual(C.resolve_rename("src/{ => core}/parser.py"), "src/core/parser.py")

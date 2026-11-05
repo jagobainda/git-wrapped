@@ -510,8 +510,11 @@ def _messages(user, shown, stop):
 
 def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects, hidden, people):
     gh = lambda key: {f: (people.get(key) or {}).get(f) for f in ("login", "avatar_file", "avatar_url")}
+    # one person per GitHub login: the same account often commits from several emails
+    person = lambda key: "@" + login.lower() if (login := (people.get(key) or {}).get("login")) else key
     co = Counter()
     co_names = defaultdict(Counter)
+    gh_key = {}
     for u in user:
         seen = set()
         for t in u["trailers"]:
@@ -521,23 +524,31 @@ def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects
             name, email = m.group(1).strip(), m.group(2).strip().lower()
             if identity.matches((name, email)) or ai.is_ai_identity(name, email) or BOT.search(f"{name} {email}"):
                 continue
-            key = email or name.lower()
+            raw_key = email or name.lower()
+            key = person(raw_key)
             if key in seen:
                 continue
             seen.add(key)
             co[key] += 1
             co_names[key][name] += 1
+            gh_key.setdefault(key, raw_key)
     best_name = lambda cnt: sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
-    coauthors = [{"name": best_name(co_names[k]), "commits": c} | gh(k) for k, c in co.items()]
+    coauthors = [{"name": best_name(co_names[k]), "commits": c} | gh(gh_key[k]) for k, c in co.items()]
     coauthors.sort(key=lambda r: (-r["commits"], r["name"].lower()))
     mine = {u["project"] for u in user}
+    merged, merged_names, gh_key = defaultdict(Counter), defaultdict(Counter), {}
+    for raw_key, per in others.items():
+        key = person(raw_key)
+        merged[key].update(per)
+        merged_names[key].update(other_names[raw_key])
+        gh_key.setdefault(key, raw_key)
     shared = []
-    for key, per in others.items():
+    for key, per in merged.items():
         common = [p for p in per if p in mine]
         if common:
-            shared.append({"name": best_name(other_names[key]), "shared_repos": len(common),
+            shared.append({"name": best_name(merged_names[key]), "shared_repos": len(common),
                            "their_commits": sum(per[p] for p in common),
-                           "repos": sorted(projects[p]["name"] for p in common if p not in hidden)} | gh(key))
+                           "repos": sorted(projects[p]["name"] for p in common if p not in hidden)} | gh(gh_key[key]))
     shared.sort(key=lambda r: (-r["shared_repos"], -r["their_commits"], r["name"].lower()))
     co_commits = sum(1 for u in user if any(COAUTHOR.match(t) for t in u["trailers"]))
     return {"coauthors": coauthors[:10], "coauthor_count": len(coauthors),

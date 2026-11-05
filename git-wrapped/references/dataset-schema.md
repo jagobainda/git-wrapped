@@ -66,7 +66,7 @@ Lo genera `build_dataset.py` a partir de `raw/`. Es determinista: con el mismo `
 | `collaboration.coauthors[]` | `{name,commits,login,avatar_file,avatar_url}` | trailers `Co-authored-by` de tus commits (sin IA ni bots) |
 | `collaboration.coauthor_count`, `commits_with_coauthors` | int | el segundo incluye co-autores IA |
 | `collaboration.coauthored_by_you` | int | commits ajenos que te citan como co-autor |
-| `collaboration.shared_repo_people[]` | `{name,shared_repos,their_commits,repos[],login,avatar_file,avatar_url}` | personas activas en tus repos durante el periodo (sin bots) |
+| `collaboration.shared_repo_people[]` | `{name,shared_repos,their_commits,repos[],login,avatar_file,avatar_url}` | personas activas en tus repos durante el periodo (sin bots); los emails que GitHub atribuye al mismo login cuentan como una persona (también en `coauthors`) |
 | `…[].login`, `avatar_file`, `avatar_url` | str \| null | cuenta de GitHub y foto (`raw/<avatar_file>`) de la persona, si se pudo resolver con el enriquecimiento de GitHub; si no, `null` y se dibuja un identicon |
 | `collaboration.people_count`, `solo_repos` | int | |
 | `ai.enabled` | bool | `show_ai` de la config; si es `false`, las plantillas ocultan la IA y la narrativa no puede citarla |
