@@ -9,7 +9,7 @@ Antes de la primera pregunta ejecuta `python scripts/collect.py preflight`. No e
 3. **Falta alguna, o está instalada sin sesión iniciada:** avisa antes de la primera pregunta, con este texto adaptado a lo que falte:
 
    > No tienes instalada (o con la sesión iniciada) la consola de GitHub (`gh`) ni la de Azure (`az`). Puedo seguir solo con Git, pero:
-   > - No sabré qué repos son públicos y cuáles privados, así que en las tarjetas todos saldrán como "Proyecto secreto #N" (salvo los que me digas a mano).
+   > - No sabré qué repos son públicos y cuáles privados, así que trataré todos como privados: contarán en los totales, pero no saldrán sus nombres, commits, mensajes ni ficheros (salvo los que me digas a mano).
    > - Faltarán commits: los de repos que no tienes clonados, los hechos desde la web o por automatizaciones que no has traído con `pull`, y en general todo lo que no esté en tus clones.
    > - No habrá PRs, reviews ni issues, ni tu foto de perfil, ni el total de contribuciones de tu perfil de GitHub.
    >

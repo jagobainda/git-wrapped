@@ -14,7 +14,7 @@
 
 | 🟢 {{t.commits}} | ➕ {{t.lines_added}} | ➖ {{t.lines_deleted}} | 📁 {{t.repos_active}} | 📅 {{t.active_days}} | 🔥 {{t.longest_streak}} |
 |:-:|:-:|:-:|:-:|:-:|:-:|
-| **{{d.totals.commits}}** | **+{{d.totals.lines_added}}** | **−{{d.totals.lines_deleted}}** | **{{d.totals.repos_active}}** | **{{d.totals.active_days}}** | **{{d.calendar.longest_streak.days}} {{t.days}}** |
+| **{{d.totals.commits}}** | **{{d.totals.lines_added}}** | **{{d.totals.lines_deleted}}** | **{{d.totals.repos_active}}** | **{{d.totals.active_days}}** | **{{d.calendar.longest_streak.days}} {{t.days}}** |
 
 ## ✨ {{t.stories_title}}
 
@@ -107,13 +107,6 @@
 {{{md.yoy_section}}}
 
 {{{md.enrichment_section}}}
-
-<details>
-<summary>⚡ {{t.atypical_title}}</summary>
-
-{{{md.atypical}}}
-
-</details>
 
 ---
 

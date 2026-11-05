@@ -198,8 +198,6 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
             stats.update(parse_numstat(f, want - stats.keys(), pfilter))
     assert stats.keys() <= user_hashes
 
-    thr_lines = int(cfg["exclude"]["atypical_commit_lines"])
-    thr_files = int(cfg["exclude"]["atypical_commit_files"])
     for u in user:
         files = stats.get(u["hash"], [])
         u["added"] = sum(f[0] for f in files)
@@ -211,14 +209,11 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
         u["weekday"] = dt.date.fromisoformat(u["date"]).weekday()
         u["utc"] = iso_to_utc(u["author_date"])
         u["ai"] = ai.detect(u)
-        reasons = []
-        if u["added"] + u["deleted"] > thr_lines:
-            reasons.append("lines")
-        if len(files) > thr_files:
-            reasons.append("files")
-        u["atypical"] = reasons
     user.sort(key=lambda u: (u["utc"], u["hash"]))
-    normal = [u for u in user if not u["atypical"]]
+    # With anonymize_private, nothing specific to a non-public repo (name, subjects, words, files,
+    # per-repo stats) reaches the dataset; aggregate numbers still count every commit.
+    hidden = {k for k, p in projects.items() if p["visibility"] != "public"} if cfg["privacy"]["anonymize_private"] else set()
+    public = [u for u in user if u["project"] not in hidden]
 
     ds = {
         "schema_version": C.SCHEMA_VERSION,
@@ -226,16 +221,16 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
         "period": _period(period),
         "profile": _profile(cfg, user, merges, manifest.get("profile") or {}),
         "sources": _sources(manifest, projects, user, dup_user, cfg),
-        "totals": _totals(user, merges, normal),
-        "calendar": _calendar(period, user, normal),
+        "totals": _totals(user, merges),
+        "calendar": _calendar(period, user),
         "time": _time(user),
-        "repos": _repos(projects, user, normal, langs),
-        "languages": _languages(normal, langs),
-        "files": _files(normal, projects),
-        "highlights": _highlights(user, normal, projects),
-        "messages": _messages(user, stop),
-        "collaboration": _collab(user, others, other_names, coauthored_by_you, identity, ai, projects),
-        "ai": _ai(user, normal, ai) | {"enabled": show_ai},
+        "repos": _repos(projects, user, langs, hidden),
+        "languages": _languages(public, langs),
+        "files": _files(public, projects),
+        "highlights": _highlights(public, projects),
+        "messages": _messages(user, public, stop),
+        "collaboration": _collab(user, others, other_names, coauthored_by_you, identity, ai, projects, hidden),
+        "ai": _ai(user, ai) | {"enabled": show_ai},
         "enrichment": _enrichment(enrich, period),
     }
     ds["yoy"] = _yoy(ds, previous, show_ai)
@@ -291,27 +286,22 @@ def _sources(manifest, projects, user, dup_user, cfg):
         "platforms": [{"id": k, "label": C.PLATFORM_LABELS.get(k, k), **v}
                       for k, v in sorted(plats.items(), key=lambda kv: (-kv[1]["active"], -kv[1]["repos"], kv[0]))],
         "exclusion_patterns": len(cfg["exclude"]["paths"]),
-        "atypical_threshold_lines": int(cfg["exclude"]["atypical_commit_lines"]),
-        "atypical_threshold_files": int(cfg["exclude"]["atypical_commit_files"]),
     }
 
 
-def _totals(user, merges, normal):
-    files = {(u["project"], f[2]) for u in normal for f in u["files"]}
-    added = sum(u["added"] for u in normal)
-    deleted = sum(u["deleted"] for u in normal)
+def _totals(user, merges):
+    files = {(u["project"], f[2]) for u in user for f in u["files"]}
+    added = sum(u["added"] for u in user)
+    deleted = sum(u["deleted"] for u in user)
     return {
         "commits": len(user), "merges": len(merges), "lines_added": added, "lines_deleted": deleted,
         "lines_net": added - deleted, "lines_changed": added + deleted, "files_touched": len(files),
         "repos_active": len({u["project"] for u in user}), "active_days": len({u["date"] for u in user}),
-        "atypical_commits": len(user) - len(normal),
-        "atypical_lines_added": sum(u["added"] for u in user if u["atypical"]),
-        "atypical_lines_deleted": sum(u["deleted"] for u in user if u["atypical"]),
         "avg_commits_per_active_day": round(len(user) / len({u["date"] for u in user}), 2) if user else 0.0,
     }
 
 
-def _calendar(period, user, normal):
+def _calendar(period, user):
     s, e = dt.date.fromisoformat(period["start"]), dt.date.fromisoformat(period["end"])
     counts = Counter(u["date"] for u in user)
     mx = max(counts.values()) if counts else 0
@@ -345,9 +335,8 @@ def _calendar(period, user, normal):
     while m <= e:
         key = m.strftime("%Y-%m")
         mu = [u for u in user if u["date"].startswith(key)]
-        mn = [u for u in normal if u["date"].startswith(key)]
         months.append({"month": key, "commits": len(mu), "active_days": len({u["date"] for u in mu}),
-                       "lines_added": sum(u["added"] for u in mn), "lines_deleted": sum(u["deleted"] for u in mn)})
+                       "lines_added": sum(u["added"] for u in mu), "lines_deleted": sum(u["deleted"] for u in mu)})
         m = dt.date(m.year + (m.month == 12), m.month % 12 + 1, 1)
     bm = sorted(months, key=lambda x: (-x["commits"], x["month"]))[0] if months and user else None
     return {
@@ -388,16 +377,17 @@ def _time(user):
     }
 
 
-def _repos(projects, user, normal, langs):
+def _repos(projects, user, langs, hidden):
     rows = []
     by = defaultdict(list)
     for u in user:
         by[u["project"]].append(u)
     for key, us in by.items():
+        if key in hidden:
+            continue
         p = projects[key]
-        ns = [u for u in us if not u["atypical"]]
         lang = Counter()
-        for u in ns:
+        for u in us:
             for a, d, path, _b in u["files"]:
                 l = langs.of(path)
                 if langs.meta[l]["type"] in ("programming", "markup"):
@@ -405,25 +395,18 @@ def _repos(projects, user, normal, langs):
         top_lang = sorted(lang.items(), key=lambda kv: (-kv[1], kv[0]))[0][0] if lang else None
         rows.append({"id": p["id"], "name": p["name"], "full_name": p["full_name"], "platform": p["platform"],
                      "visibility": p["visibility"], "commits": len(us),
-                     "lines_added": sum(u["added"] for u in ns), "lines_deleted": sum(u["deleted"] for u in ns),
+                     "lines_added": sum(u["added"] for u in us), "lines_deleted": sum(u["deleted"] for u in us),
                      "active_days": len({u["date"] for u in us}), "first_commit": us[0]["date"], "last_commit": us[-1]["date"],
                      "top_language": top_lang, "ai_commits": sum(1 for u in us if u["ai"])})
     rows.sort(key=lambda r: (-r["commits"], -(r["lines_added"] + r["lines_deleted"]), r["full_name"].lower()))
-    total = len(user)
-    secret = 0
     for r in rows:
-        r["share_pct"] = pct(r["commits"], total)
-        if r["visibility"] != "public":
-            secret += 1
-            r["anon_index"] = secret
-        else:
-            r["anon_index"] = None
-    return {"count": len(rows), "top": rows}
+        r["share_pct"] = pct(r["commits"], len(user))
+    return {"count": len(by), "private_hidden": len(by) - len(rows), "top": rows}
 
 
-def _languages(normal, langs):
+def _languages(user, langs):
     agg = defaultdict(lambda: {"lines_added": 0, "lines_deleted": 0, "files": set(), "commits": set()})
-    for u in normal:
+    for u in user:
         for a, d, path, _b in u["files"]:
             l = langs.of(path)
             g = agg[l]
@@ -442,12 +425,12 @@ def _languages(normal, langs):
         r["share_pct"] = pct(r["churn"], tot)
     other = [r for r in rows if r["type"] not in ("programming", "markup")]
     return {"count": len(code), "top": code, "other_types": other,
-            "rule": "ranked by churn (added+deleted) over programming+markup files, atypical commits excluded"}
+            "rule": "ranked by churn (added+deleted) over programming+markup files"}
 
 
-def _files(normal, projects):
+def _files(user, projects):
     agg = defaultdict(lambda: {"commits": 0, "churn": 0})
-    for u in normal:
+    for u in user:
         for a, d, path, _b in u["files"]:
             g = agg[(u["project"], path)]
             g["commits"] += 1
@@ -466,21 +449,21 @@ def _commit_ref(u, projects, extra=()):
     return d
 
 
-def _highlights(user, normal, projects):
+def _highlights(user, projects):
     if not user:
-        return {"first_commit": None, "last_commit": None, "biggest_commit": None, "biggest_cleanup": None, "atypical_commits": []}
-    big = sorted(normal, key=lambda u: (-(u["added"] + u["deleted"]), u["utc"], u["hash"]))
-    clean = sorted([u for u in normal if u["deleted"] > 0], key=lambda u: (-u["deleted"], u["utc"], u["hash"]))
+        return {"first_commit": None, "last_commit": None, "biggest_commit": None, "biggest_cleanup": None}
+    big = sorted(user, key=lambda u: (-(u["added"] + u["deleted"]), u["utc"], u["hash"]))
+    clean = sorted([u for u in user if u["deleted"] > 0], key=lambda u: (-u["deleted"], u["utc"], u["hash"]))
     return {
         "first_commit": _commit_ref(user[0], projects),
         "last_commit": _commit_ref(user[-1], projects),
-        "biggest_commit": (_commit_ref(big[0], projects) | {"churn": big[0]["added"] + big[0]["deleted"]}) if big else None,
+        "biggest_commit": _commit_ref(big[0], projects) | {"churn": big[0]["added"] + big[0]["deleted"]},
         "biggest_cleanup": (_commit_ref(clean[0], projects) | {"net": clean[0]["added"] - clean[0]["deleted"]}) if clean else None,
-        "atypical_commits": [_commit_ref(u, projects) | {"reasons": u["atypical"]} for u in user if u["atypical"]],
     }
 
 
-def _messages(user, stop):
+def _messages(user, shown, stop):
+    """Counts and percentages over every commit; anything that quotes text only over `shown` (public)."""
     n = len(user)
     words = Counter()
     conv_types = Counter()
@@ -492,12 +475,14 @@ def _messages(user, stop):
             conv_types[m.group(1).lower()] += 1
         if FIX.search(s):
             fixes += 1
-        body = CONV_PREFIX.sub("", s, count=1) if m else s
+    for u in shown:
+        s = u["subject"]
+        body = CONV_PREFIX.sub("", s, count=1) if CONVENTIONAL.match(s) else s
         for w in WORD.findall(body.lower()):
             w = w.strip("'-")
             if len(w) >= 3 and w not in stop:
                 words[w] += 1
-    by_len = sorted(user, key=lambda u: (len(u["subject"]), u["utc"], u["hash"]))
+    by_len = sorted(shown, key=lambda u: (len(u["subject"]), u["utc"], u["hash"]))
     pick = lambda u: {"subject": u["subject"], "length": len(u["subject"]), "hash": short(u["hash"]), "date": u["date"]}
     conv = sum(conv_types.values())
     return {
@@ -506,14 +491,14 @@ def _messages(user, stop):
         "fix_commits": fixes, "fix_pct": pct(fixes, n),
         "conventional_commits": conv, "conventional_pct": pct(conv, n),
         "conventional_types": [{"type": t, "count": c} for t, c in sorted(conv_types.items(), key=lambda kv: (-kv[1], kv[0]))],
-        "shortest": pick(by_len[0]) if n else None,
-        "longest": pick(sorted(user, key=lambda u: (-len(u["subject"]), u["utc"], u["hash"]))[0]) if n else None,
+        "shortest": pick(by_len[0]) if shown else None,
+        "longest": pick(sorted(shown, key=lambda u: (-len(u["subject"]), u["utc"], u["hash"]))[0]) if shown else None,
         "avg_subject_length": round(statistics.mean(len(u["subject"]) for u in user), 1) if n else 0.0,
         "with_body": sum(1 for u in user if "\n" in u["message"].strip()),
     }
 
 
-def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects):
+def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects, hidden):
     co = Counter()
     co_names = defaultdict(Counter)
     for u in user:
@@ -541,7 +526,7 @@ def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects
         if common:
             shared.append({"name": best_name(other_names[key]), "shared_repos": len(common),
                            "their_commits": sum(per[p] for p in common),
-                           "repos": sorted(projects[p]["name"] for p in common)})
+                           "repos": sorted(projects[p]["name"] for p in common if p not in hidden)})
     shared.sort(key=lambda r: (-r["shared_repos"], -r["their_commits"], r["name"].lower()))
     co_commits = sum(1 for u in user if any(COAUTHOR.match(t) for t in u["trailers"]))
     return {"coauthors": coauthors[:10], "coauthor_count": len(coauthors),
@@ -550,12 +535,12 @@ def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects
             "solo_repos": sum(1 for p in mine if not any(p in per for per in others.values()))}
 
 
-def _ai(user, normal, ai):
+def _ai(user, ai):
     n = len(user)
     assisted = [u for u in user if u["ai"]]
     by_tool = Counter(t for u in assisted for t in u["ai"])
-    churn_all = sum(u["added"] + u["deleted"] for u in normal)
-    churn_ai = sum(u["added"] + u["deleted"] for u in normal if u["ai"])
+    churn_all = sum(u["added"] + u["deleted"] for u in user)
+    churn_ai = sum(u["added"] + u["deleted"] for u in user if u["ai"])
     months = Counter(u["date"][:7] for u in assisted)
     return {
         "assisted_commits": len(assisted), "assisted_pct": pct(len(assisted), n),

@@ -44,6 +44,9 @@ body { background: var(--bg); color: var(--fg); font-family: var(--font); -webki
 .badge { display: inline-flex; align-items: center; gap: .4em; border: 1px solid var(--border); border-radius: 2em;
   padding: .15em .7em; font-size: .85em; font-weight: 500; line-height: 1.5; color: var(--fg-muted); white-space: nowrap; }
 .badge .ico { color: var(--fg-muted); }
+/* Stat tiles: the figure takes --num-size, or less when --len (characters, set by frag.num) would not fit the tile. */
+.tile { container-type: inline-size; }
+.tile b { white-space: nowrap; font-size: min(var(--num-size, 1em), calc(100cqi / (var(--len, 1) * .6))); }
 /* Language bar + legend, as in a repo sidebar. */
 .langbar { display: flex; height: 8px; border-radius: 6px; overflow: hidden; gap: 2px; }
 .langbar span { display: block; height: 100%; }

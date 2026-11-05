@@ -27,7 +27,7 @@ html, body { width: 1080px; height: 1920px; overflow: hidden; }
 .tile { border: 2px solid var(--border); border-radius: 14px; background: var(--bg); padding: 18px 24px 20px;
   display: grid; grid-template-columns: auto 1fr; column-gap: 12px; align-items: center; }
 .tile .ico { width: 28px; height: 28px; color: var(--fg-muted); grid-row: 1; }
-.tile b { grid-column: 1 / -1; grid-row: 2; font-size: 58px; line-height: 1; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; margin-top: 10px; }
+.tile b { grid-column: 1 / -1; grid-row: 2; --num-size: 58px; line-height: 1; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; margin-top: 10px; }
 .tile span { grid-row: 1; font-size: 23px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile.hl .ico, .tile.hl b { color: var(--success); }
 .tile.ai .ico, .tile.ai b { color: var(--done); }
@@ -79,12 +79,12 @@ html, body { width: 1080px; height: 1920px; overflow: hidden; }
   <p class="tagline">{{n.tagline}}</p>
 
   <section class="tiles">
-    <div class="tile hl">{{{icon.commit}}}<b>{{d.totals.commits}}</b><span>{{t.commits}}</span></div>
-    <div class="tile">{{{icon.calendar}}}<b>{{d.totals.active_days}}</b><span>{{t.active_days}}</span></div>
-    <div class="tile">{{{icon.flame}}}<b>{{d.calendar.longest_streak.days}}</b><span>{{t.longest_streak}}</span></div>
-    <div class="tile">{{{icon.repo}}}<b>{{d.totals.repos_active}}</b><span>{{t.repos_active}}</span></div>
-    <div class="tile">{{{icon.code}}}<b class="add">+{{d.totals.lines_added}}</b><span>{{t.lines_added}}</span></div>
-    {{{frag.ai_tile:layout=stack,alt=files_touched}}}
+    <div class="tile hl">{{{icon.commit}}}{{{frag.num:path=totals.commits}}}<span>{{t.commits}}</span></div>
+    <div class="tile">{{{icon.calendar}}}{{{frag.num:path=totals.active_days}}}<span>{{t.active_days}}</span></div>
+    <div class="tile">{{{icon.flame}}}{{{frag.num:path=calendar.longest_streak.days}}}<span>{{t.longest_streak}}</span></div>
+    <div class="tile">{{{icon.plus}}}{{{frag.num:path=totals.lines_added,cls=add}}}<span>{{t.lines_added}}</span></div>
+    <div class="tile">{{{icon.minus}}}{{{frag.num:path=totals.lines_deleted,cls=del}}}<span>{{t.lines_deleted}}</span></div>
+    {{{frag.ai_tile:layout=stack,alt=repos_active}}}
   </section>
 
   <section>

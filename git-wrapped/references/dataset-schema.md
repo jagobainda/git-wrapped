@@ -1,4 +1,4 @@
-# `dataset.json`: schema 1.1.0
+# `dataset.json`: schema 2.0.0
 
 Lo genera `build_dataset.py` a partir de `raw/`. Es determinista: con el mismo `raw/` y la misma config sale idéntico byte a byte (no lleva marcas de tiempo ni rutas absolutas). Los porcentajes se redondean a 1 decimal y los empates se deshacen por fecha y luego por nombre o hash.
 
@@ -11,8 +11,9 @@ Lo genera `build_dataset.py` a partir de `raw/`. Es determinista: con el mismo `
 - **Periodo:** fecha **local** del autor (`%aI`, con el offset de cada commit) dentro de `[start, end]`. Las horas y los días de la semana usan también la hora local del commit.
 - **commits:** commits del usuario que no son merge. Los merges (más de un padre) se cuentan solo en `totals.merges`.
 - **Deduplicación:** cada hash cuenta una vez. Se asigna al primer checkout en orden (proyecto, ruta). Los clones del mismo remoto forman un único proyecto.
-- **Líneas:** `--numstat -M` después de las exclusiones. Los binarios suman 0. Los **commits atípicos** (más de `atypical_commit_lines` líneas cambiadas o más de `atypical_commit_files` ficheros) cuentan como commit, pero quedan fuera de líneas, lenguajes, ficheros y "commit más grande".
+- **Líneas:** `--numstat -M` después de las exclusiones de rutas. Los binarios suman 0. Todos los commits cuentan, por grandes que sean.
 - **churn** = añadidas + borradas.
+- **Repos privados** (`privacy.anonymize_private`, con `visibility` distinta de `public`): cuentan en los totales, el calendario, los horarios, los mensajes en porcentaje, la IA y la colaboración en número, pero nada propio de ellos entra en el dataset. `repos.top`, `languages`, `highlights`, `files.top`, `messages.top_words`, `messages.shortest/longest` y `collaboration.shared_repo_people[].repos` se calculan solo con repos públicos.
 
 ## Campos
 
@@ -26,12 +27,11 @@ Lo genera `build_dataset.py` a partir de `raw/`. Es determinista: con el mismo `
 | `sources.remote_commits`, `remote_only_repos` | int | commits del usuario leídos de GitHub por no estar en local / proyectos que solo existen en GitHub |
 | `sources.duplicate_user_commits_skipped` | int | commits propios vistos en más de un checkout |
 | `sources.platforms[]` | `{id,label,repos,active}` | plataformas detectadas por el remoto (`github`, `gitlab`, `bitbucket`, `azure`, `gitea`, `codeberg`, `other`, `local`) |
-| `sources.exclusion_patterns`, `atypical_threshold_lines/files` | int | parámetros aplicados |
+| `sources.exclusion_patterns` | int | patrones de exclusión aplicados |
 | `totals.commits`, `merges` | int | |
-| `totals.lines_added/deleted/net/changed` | int | sin atípicos |
-| `totals.files_touched` | int | pares (proyecto, ruta) únicos, sin atípicos |
+| `totals.lines_added/deleted/net/changed` | int | |
+| `totals.files_touched` | int | pares (proyecto, ruta) únicos |
 | `totals.repos_active`, `active_days` | int | |
-| `totals.atypical_commits`, `atypical_lines_added/deleted` | int | |
 | `totals.avg_commits_per_active_day` | float | |
 | `calendar.days[]` | `{date,count,level}` | un elemento por día del periodo; `level` 0–4 = `ceil(4*count/max)` |
 | `calendar.max_day_count` | int | |
@@ -47,21 +47,21 @@ Lo genera `build_dataset.py` a partir de `raw/`. Es determinista: con el mismo `
 | `time.weekend_commits/pct` | | sábado y domingo |
 | `time.peak_hour(_commits)`, `peak_weekday(_commits)` | int | en empate gana el menor |
 | `time.utc_offsets[]` | `{offset,commits}` | zonas horarias usadas |
-| `repos.count`, `repos.top[]` | | todos los proyectos activos, por commits |
-| `repos.top[].{id,name,full_name,platform,visibility,commits,lines_added,lines_deleted,active_days,first_commit,last_commit,top_language,ai_commits,share_pct,anon_index}` | | `anon_index` = N de "Proyecto secreto #N" (null si es público) |
-| `languages.count`, `languages.top[]` | | solo programming+markup, ordenados por churn |
+| `repos.count`, `repos.top[]` | | `count` = todos los proyectos activos; `top` = los mostrables, por commits |
+| `repos.private_hidden` | int | repos activos que no salen en `repos.top` por privados (0 si no se anonimiza) |
+| `repos.top[].{id,name,full_name,platform,visibility,commits,lines_added,lines_deleted,active_days,first_commit,last_commit,top_language,ai_commits,share_pct}` | | `share_pct` sobre todos los commits |
+| `languages.count`, `languages.top[]` | | solo programming+markup, ordenados por churn; sin repos privados si se anonimiza |
 | `languages.top[].{name,type,color,lines_added,lines_deleted,churn,files,commits,share_pct}` | | |
 | `languages.other_types[]` | | data/prose/other (JSON, YAML, Markdown…) |
-| `files.top[]` (10) | `{repo,repo_id,path,commits,churn}` | |
+| `files.top[]` (10) | `{repo,repo_id,path,commits,churn}` | sin repos privados si se anonimiza |
 | `highlights.first_commit/last_commit` | commit-ref | por instante UTC |
 | `highlights.biggest_commit` | commit-ref + `churn` | |
 | `highlights.biggest_cleanup` | commit-ref + `net` | más líneas borradas |
-| `highlights.atypical_commits[]` | commit-ref + `reasons` | |
 | *commit-ref* | `{hash(8),repo,repo_id,date,time,weekday,subject,lines_added,lines_deleted,files}` | |
-| `messages.top_words[]` (15) | `{word,count}` | sin stopwords ni prefijo convencional |
+| `messages.top_words[]` (15) | `{word,count}` | sin stopwords ni prefijo convencional; sin repos privados si se anonimiza |
 | `messages.fix_commits/pct` | | asunto con fix/hotfix/arregl…/corrig… |
 | `messages.conventional_commits/pct`, `conventional_types[]` | | `tipo(scope)!: …` con tipos estándar |
-| `messages.shortest/longest` | `{subject,length,hash,date}` | |
+| `messages.shortest/longest` | `{subject,length,hash,date}` \| null | sin repos privados si se anonimiza |
 | `messages.avg_subject_length`, `with_body` | | |
 | `collaboration.coauthors[]` | `{name,commits}` | trailers `Co-authored-by` de tus commits (sin IA ni bots) |
 | `collaboration.coauthor_count`, `commits_with_coauthors` | int | el segundo incluye co-autores IA |

@@ -11,7 +11,7 @@ Calcula métricas de forma determinista con scripts de Python (sin dependencias)
 
 - **Git solo en lectura.** Los scripts validan cada comando contra una lista blanca (`scripts/common.py`). Tú tampoco ejecutes en los repos del usuario comandos que escriban: nada de `commit`, `checkout`, `fetch`, `gc`, `config` sin `--get`, `safe.directory`…
 - **Ni una cifra inventada.** Todo número de la narrativa se escribe como placeholder (`{totals.commits}`) y cada bloque lista sus `refs`. `render.py` lo valida.
-- **Privacidad.** No publiques ni subas las salidas: son ficheros locales en `out/<periodo>/`.
+- **Privacidad.** No publiques ni subas las salidas: son ficheros locales en `out/<periodo>/`. Con `privacy.anonymize_private`, de los repos no públicos solo llegan al dataset las cifras agregadas: ni su nombre, ni sus estadísticas por repo, ni sus commits, palabras o ficheros. No los busques en `raw/` para la narrativa.
 
 ## Flujo
 
@@ -35,7 +35,7 @@ Los scripts están en `scripts/` de esta skill. Ejecútalos desde la carpeta don
 - [references/setup.md](references/setup.md): comprobación inicial e instalación guiada de `gh` / `az`.
 - [references/config.md](references/config.md): preguntas y esquema de `wrapped.config.json`.
 - [references/git-queries.md](references/git-queries.md): por qué se consulta Git así (mediciones de la fase 0).
-- [references/dataset-schema.md](references/dataset-schema.md): campos de `dataset.json` (`schema_version` 1.1.0).
+- [references/dataset-schema.md](references/dataset-schema.md): campos de `dataset.json` (`schema_version` 2.0.0).
 - [references/narrative.md](references/narrative.md): formato y guía de estilo de `narrative.json`.
 - [references/templates.md](references/templates.md): placeholders de las plantillas, para mantenerlas.
 - `references/languages.json`, `references/ai-patterns.json`, `references/exclusions.json`, `references/stopwords.json`: tablas editables.

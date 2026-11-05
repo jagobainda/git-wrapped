@@ -29,7 +29,7 @@ h1.title { font-size: 32px; line-height: 1.25; font-weight: 600; margin: 4px 0 8
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 10px; margin: 24px 0; }
 .tile { border: 1px solid var(--border); border-radius: 6px; background: var(--bg); padding: 12px 16px; display: flex; flex-direction: column; gap: 2px; }
 .tile .ico { width: 16px; height: 16px; color: var(--fg-muted); }
-.tile b { font-size: 24px; line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 6px; }
+.tile b { --num-size: 24px; line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 6px; }
 .tile span { color: var(--fg-muted); font-size: 12px; }
 .tile.hl b, .tile.hl .ico { color: var(--success); }
 .add { color: var(--success); } .del { color: var(--danger); }
@@ -101,7 +101,7 @@ h4.mini { font-size: 12px; font-weight: 600; color: var(--fg-muted); text-transf
 .toolbar { height: 8px; border-radius: 4px; background: var(--bg-emphasis); overflow: hidden; }
 .toolbar span { display: block; height: 100%; background: var(--done); }
 h3.sub { font-size: 13px; margin: 0 0 8px; }
-.tiles.small { margin: 0 0 12px; } .tiles.small b { font-size: 20px; }
+.tiles.small { margin: 0 0 12px; } .tiles.small b { --num-size: 20px; }
 .hidden { display: none !important; }
 footer.method { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--border-muted); color: var(--fg-muted); font-size: 12px; }
 footer.method p { margin: 4px 0; }
@@ -135,13 +135,13 @@ footer.method p { margin: 4px 0; }
   <p class="intro">{{n.intro}}</p>
 
   <section class="tiles">
-    <div class="tile hl">{{{icon.commit}}}<b>{{d.totals.commits}}</b><span>{{t.commits}}</span></div>
-    <div class="tile">{{{icon.plus}}}<b class="add">+{{d.totals.lines_added}}</b><span>{{t.lines_added}}</span></div>
-    <div class="tile">{{{icon.minus}}}<b class="del">&minus;{{d.totals.lines_deleted}}</b><span>{{t.lines_deleted}}</span></div>
-    <div class="tile">{{{icon.file}}}<b>{{d.totals.files_touched}}</b><span>{{t.files_touched}}</span></div>
-    <div class="tile">{{{icon.repo}}}<b>{{d.totals.repos_active}}</b><span>{{t.repos_active}}</span></div>
-    <div class="tile">{{{icon.calendar}}}<b>{{d.totals.active_days}}</b><span>{{t.active_days}}</span></div>
-    <div class="tile">{{{icon.merge}}}<b>{{d.totals.merges}}</b><span>{{t.merges}}</span></div>
+    <div class="tile hl">{{{icon.commit}}}{{{frag.num:path=totals.commits}}}<span>{{t.commits}}</span></div>
+    <div class="tile">{{{icon.plus}}}{{{frag.num:path=totals.lines_added,cls=add}}}<span>{{t.lines_added}}</span></div>
+    <div class="tile">{{{icon.minus}}}{{{frag.num:path=totals.lines_deleted,cls=del}}}<span>{{t.lines_deleted}}</span></div>
+    <div class="tile">{{{icon.file}}}{{{frag.num:path=totals.files_touched}}}<span>{{t.files_touched}}</span></div>
+    <div class="tile">{{{icon.repo}}}{{{frag.num:path=totals.repos_active}}}<span>{{t.repos_active}}</span></div>
+    <div class="tile">{{{icon.calendar}}}{{{frag.num:path=totals.active_days}}}<span>{{t.active_days}}</span></div>
+    <div class="tile">{{{icon.merge}}}{{{frag.num:path=totals.merges}}}<span>{{t.merges}}</span></div>
   </section>
 
   <h2 class="sec">{{{icon.star}}}{{t.stories_title}}</h2>
@@ -294,9 +294,6 @@ footer.method p { margin: 4px 0; }
       <div class="Box-body">{{{frag.enrichment}}}</div>
     </section>
   </div>
-
-  <h2 class="sec">{{{icon.zap}}}{{t.atypical_title}}</h2>
-  <section class="Box"><div class="Box-body scroll">{{{frag.atypical}}}</div></section>
 
   <footer class="method">
     <p><b>{{t.methodology}}.</b> {{meta.method_text}}</p>

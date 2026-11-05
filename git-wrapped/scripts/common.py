@@ -19,8 +19,8 @@ from pathlib import Path
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REFS_DIR = SKILL_DIR / "references"
 TEMPLATES_DIR = SKILL_DIR / "templates"
-SCHEMA_VERSION = "1.1.0"
-GENERATOR_VERSION = "1.1.0"
+SCHEMA_VERSION = "2.0.0"
+GENERATOR_VERSION = "1.2.0"
 
 # --------------------------------------------------------------------------------------
 # Read-only allow-list
@@ -250,9 +250,8 @@ DEFAULT_CONFIG = {
     "outputs": ["card-vertical", "card-horizontal", "card-square", "report-html", "report-md"],
     "theme": "both",
     "lang": "es",
-    "privacy": {"anonymize_private": True, "anonymize_in_reports": False, "public_repos": []},
-    "exclude": {"repos": [], "paths": None, "extra_paths": [], "atypical_commit_lines": 5000,
-                "atypical_commit_files": 500},
+    "privacy": {"anonymize_private": True, "public_repos": []},
+    "exclude": {"repos": [], "paths": None, "extra_paths": []},
     "ai_patterns_extra": [],
     "show_ai": False,
     "display_name": None,

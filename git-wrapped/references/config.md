@@ -23,10 +23,10 @@ Todos los discos: recorre los discos locales (fijos y extraíbles; en Windows no
 |---|---|---|
 | ¿Cuáles de estas identidades eres tú? (multiselección) | Hasta 4 candidatos de `identity_candidates`, empezando por el de `git config user.email` · Other: más emails o nombres separados por comas | `identity.emails`, `identity.names` |
 | Enriquecimiento con la plataforma | Sí, con `gh`/`glab`/`az` (recomendado si `cli.<plataforma>.authenticated`) · No | `enrich.enabled`, `enrich.platforms` |
-| Privacidad y exclusiones | Anonimizar repos privados ("Proyecto secreto #N") y exclusiones por defecto (recomendado) · Mostrar todos los nombres y exclusiones por defecto · Other: repos, rutas o patrones que excluir | `privacy.anonymize_private`, `exclude.*` |
+| Privacidad y exclusiones | Ocultar repos privados (solo suman en los totales) y exclusiones por defecto (recomendado) · Mostrar también los privados y exclusiones por defecto · Other: repos, rutas o patrones que excluir | `privacy.anonymize_private`, `exclude.*` |
 | ¿Mostrar la sección de código asistido por IA? | No · Sí (en este orden y sin marcar ninguna como recomendada) | `show_ai` |
 
-Al explicar el enriquecimiento con GitHub, di que además de PRs, reviews e issues trae los commits que GitHub te atribuye en repos que no tienes clonados o actualizados (solo la rama por defecto, que es lo que cuenta GitHub), tu foto de perfil y el total de contribuciones del perfil. Las exclusiones por defecto son lockfiles, dependencias, build, minificados y binarios, y los commits de más de 5000 líneas.
+Al explicar el enriquecimiento con GitHub, di que además de PRs, reviews e issues trae los commits que GitHub te atribuye en repos que no tienes clonados o actualizados (solo la rama por defecto, que es lo que cuenta GitHub), tu foto de perfil y el total de contribuciones del perfil. Las exclusiones por defecto son lockfiles, dependencias, build, minificados y binarios.
 
 Pasa a `identity.names` solo los nombres que el usuario confirme. Un nombre común casa con commits ajenos, así que es mejor usar emails.
 
@@ -45,16 +45,13 @@ Pasa a `identity.names` solo los nombres que el usuario confirme. Un nombre com�
   "theme": "both",            // dark | light | both
   "lang": "es",               // es | en
   "privacy": {
-    "anonymize_private": true,     // tarjetas: los repos no públicos pasan a "Proyecto secreto #N"
-    "anonymize_in_reports": false, // también en report.html y report.md
+    "anonymize_private": true,     // los repos no públicos solo cuentan en los totales; nada propio de ellos sale
     "public_repos": []             // "owner/name" o nombre: se tratan como públicos sin necesidad de API
   },
   "exclude": {
     "repos": [],                    // globs contra nombre, slug, ruta o URL del remoto
     "paths": null,                  // null = references/exclusions.json; una lista lo sustituye
-    "extra_paths": [],              // se añade a los de por defecto
-    "atypical_commit_lines": 5000,  // por encima, el commit sale de los totales de líneas y se lista aparte
-    "atypical_commit_files": 500
+    "extra_paths": []               // se añade a los de por defecto
   },
   "ai_patterns_extra": [],          // misma forma que una herramienta de references/ai-patterns.json
   "show_ai": false,                 // sección y tile de código asistido por IA (y sus historias)
@@ -69,3 +66,5 @@ Pasa a `identity.names` solo los nombres que el usuario confirme. Un nombre com�
 Los emails que GitHub vincula a tu cuenta (los alias `noreply` y los autores de los commits que te atribuye) se añaden a la identidad automáticamente y se listan en `raw/manifest.json` (`identity_extra_emails`).
 
 Visibilidad de cada repo: `public` si sale de la API (enriquecimiento) o de `public_repos`; `private` si no tiene remoto; `unknown` en el resto de casos. Para anonimizar, `unknown` se trata como privado.
+
+Con `anonymize_private` los repos privados siguen contando en las cifras agregadas (commits, líneas, calendario, horarios, % de fixes o convencionales), pero no aparece nada propio de ellos: ni su nombre, ni sus cifras por repo (en `repos.top` solo hay repos públicos; `repos.private_hidden` dice cuántos se ocultan), ni su código en `languages` (lenguajes y porcentajes salen solo de repos públicos), ni sus commits en `highlights` (primer y último commit, el más grande y la mayor limpieza salen de repos públicos), ni sus palabras en `messages.top_words`, ni sus commits en `messages.shortest/longest`, ni sus ficheros en `files.top`, ni su nombre en `collaboration.shared_repo_people[].repos`.

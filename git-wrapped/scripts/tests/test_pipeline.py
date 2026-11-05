@@ -69,13 +69,11 @@ class Pipeline(unittest.TestCase):
         t = self.ds["totals"]
         self.assertEqual(t["commits"], 13)
         self.assertEqual(t["merges"], 1)
-        self.assertEqual(t["lines_added"], 560)
+        self.assertEqual(t["lines_added"], 6560)          # the 6000-line commit counts like any other
         self.assertEqual(t["lines_deleted"], 93)
-        self.assertEqual(t["files_touched"], 9)
+        self.assertEqual(t["files_touched"], 10)
         self.assertEqual(t["repos_active"], 3)
         self.assertEqual(t["active_days"], 12)
-        self.assertEqual(t["atypical_commits"], 1)
-        self.assertEqual(t["atypical_lines_added"], 6000)
 
     def test_sources_and_dedup(self):
         s = self.ds["sources"]
@@ -110,31 +108,30 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(t["by_hour"][23], 2)
 
     def test_repos(self):
-        top = self.ds["repos"]["top"]
-        self.assertEqual([r["name"] for r in top], ["alpha", "beta", "gamma"])
-        self.assertEqual([r["commits"] for r in top], [8, 3, 2])
-        self.assertEqual((top[0]["lines_added"], top[0]["lines_deleted"]), (267, 92))
-        self.assertEqual([r["platform"] for r in top], ["github", "gitlab", "local"])
-        self.assertEqual([r["visibility"] for r in top], ["public", "unknown", "private"])
-        self.assertEqual([r["anon_index"] for r in top], [None, 1, 2])
-        self.assertEqual(top[0]["share_pct"], 61.5)
+        repos = self.ds["repos"]
+        self.assertEqual((repos["count"], repos["private_hidden"]), (3, 2))   # beta (unknown) and gamma (local) hidden
+        self.assertEqual([r["name"] for r in repos["top"]], ["alpha"])
+        alpha = repos["top"][0]
+        self.assertEqual((alpha["commits"], alpha["lines_added"], alpha["lines_deleted"]), (8, 6267, 92))
+        self.assertEqual((alpha["platform"], alpha["visibility"], alpha["share_pct"]), ("github", "public", 61.5))
 
     def test_languages(self):
         lg = self.ds["languages"]
         self.assertEqual([(l["name"], l["churn"]) for l in lg["top"]],
-                         [("Go", 232), ("Python", 194), ("TypeScript", 160), ("Rust", 62)])
-        self.assertEqual([l["share_pct"] for l in lg["top"]], [35.8, 29.9, 24.7, 9.6])
+                         [("Python", 6194), ("TypeScript", 160)])          # Go (beta) and Rust (gamma) are private
+        self.assertEqual([l["share_pct"] for l in lg["top"]], [97.5, 2.5])
+        self.assertEqual(lg["count"], 2)
         self.assertEqual([(l["name"], l["churn"]) for l in lg["other_types"]], [("Markdown", 5)])
 
     def test_highlights(self):
         h = self.ds["highlights"]
         self.assertEqual(h["first_commit"]["subject"], "feat: add parser")
-        self.assertEqual(h["last_commit"]["subject"], "feat: rust tool")
-        self.assertEqual((h["biggest_commit"]["subject"], h["biggest_commit"]["churn"]), ("feat: initial go service", 200))
+        self.assertTrue(h["last_commit"]["subject"].startswith("feat: experiment in clone"))   # gamma's later one is private
+        self.assertEqual((h["biggest_commit"]["subject"], h["biggest_commit"]["churn"]), ("vendor: import big dataset", 6000))
         self.assertEqual((h["biggest_cleanup"]["subject"], h["biggest_cleanup"]["lines_deleted"]), ("cleanup: remove legacy", 90))
-        self.assertEqual([a["subject"] for a in h["atypical_commits"]], ["vendor: import big dataset"])
+        self.assertEqual({h[k]["repo"] for k in h}, {"alpha"})
         files = [(f["path"], f["commits"]) for f in self.ds["files"]["top"]]
-        self.assertEqual(files[0], ("main.go", 3))
+        self.assertEqual({f["repo"] for f in self.ds["files"]["top"]}, {"alpha"})   # private repos' files are left out
         self.assertIn(("src/core/parser.py", 2), files)   # rename '{ => core}' resolved to the new path
         self.assertNotIn("package-lock.json", [f[0] for f in files])
 
@@ -144,9 +141,25 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(m["conventional_pct"], 76.9)
         self.assertEqual(m["conventional_types"][0], {"type": "feat", "count": 5})
         self.assertEqual(m["fix_commits"], 3)
-        self.assertEqual(m["shortest"]["subject"], "wip")
+        self.assertEqual(m["shortest"]["subject"], "feat: add parser")   # "wip" is in a private repo
         self.assertTrue(m["longest"]["subject"].startswith("feat: experiment in clone"))
         self.assertEqual(m["top_words"][:2], [{"word": "add", "count": 2}, {"word": "parser", "count": 2}])
+        self.assertNotIn("service", [w["word"] for w in m["top_words"]])
+
+    def test_privacy_off_keeps_private_content(self):
+        cfg = json.loads(self.cfg2026.read_text(encoding="utf-8"))
+        cfg["privacy"]["anonymize_private"] = False
+        cpath = self.tmp / "wrapped.public.json"
+        cpath.write_text(json.dumps(cfg), encoding="utf-8")
+        out = self.tmp / "public-dataset.json"
+        run_script(self.env, SCRIPTS / "build_dataset.py", "--config", cpath, "--raw", self.out / "raw", "--out", out)
+        ds = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(ds["messages"]["shortest"]["subject"], "wip")
+        self.assertEqual(ds["highlights"]["last_commit"]["subject"], "feat: rust tool")
+        self.assertEqual([r["name"] for r in ds["repos"]["top"]], ["alpha", "beta", "gamma"])
+        self.assertEqual([l["name"] for l in ds["languages"]["top"]], ["Python", "Go", "TypeScript", "Rust"])
+        self.assertEqual((ds["files"]["top"][0]["path"], ds["files"]["top"][0]["commits"]), ("main.go", 3))
+        self.assertEqual(ds["totals"], self.ds["totals"])   # privacy never changes the aggregates
 
     def test_collaboration(self):
         c = self.ds["collaboration"]
@@ -162,7 +175,7 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(a["assisted_commits"], 2)
         self.assertEqual(a["assisted_pct"], 15.4)
         self.assertEqual(a["assisted_lines"], 150)
-        self.assertEqual(a["assisted_lines_pct"], 23.0)
+        self.assertEqual(a["assisted_lines_pct"], 2.3)
         self.assertEqual([t["id"] for t in a["by_tool"]], ["claude", "copilot"])
         self.assertEqual(a["first_assisted"]["date"], "2026-01-03")
 
@@ -246,17 +259,12 @@ class Pipeline(unittest.TestCase):
         self.assertIn("```mermaid\nxychart-beta", md)
         self.assertIn("```mermaid\npie showData", md)
         self.assertIn("<details>", md)
-        card = (self.out / "card-vertical-dark.html").read_text(encoding="utf-8")
-        self.assertNotIn("gamma", card)
-        self.assertNotIn("team/beta", card)
-
-    def test_anonymize(self):
-        import render
-        strings = json.loads((C.TEMPLATES_DIR / "i18n.json").read_text(encoding="utf-8"))["es"]
-        anon, _ = render.anonymize(self.ds, strings)
-        self.assertEqual([r["name"] for r in anon["repos"]["top"]], ["alpha", "Proyecto secreto #1", "Proyecto secreto #2"])
-        self.assertEqual(anon["highlights"]["last_commit"]["repo"], "Proyecto secreto #2")
-        self.assertEqual(self.ds["repos"]["top"][2]["name"], "gamma")   # original untouched
+        for name in ("card-vertical-dark.html", "report.html", "report.md"):
+            text = (self.out / name).read_text(encoding="utf-8")
+            for leak in ("gamma", "team/beta", "main.go", "feat: rust tool", "initial go service"):
+                self.assertNotIn(leak, text, f"{name} leaks '{leak}'")
+        self.assertIn("2 repos privados no se muestran", html_report)
+        self.assertIn('class="add" style="--len:5">6.560</b>', html_report)
 
     def test_narrative_validation(self):
         bad_cases = {
@@ -307,7 +315,8 @@ class Pipeline(unittest.TestCase):
         self._render("--no-png", "--dataset", ds_path, "--narrative", npath, "--out", outdir, cfg=cpath)
         card = (outdir / "card-vertical-dark.html").read_text(encoding="utf-8")
         self.assertNotIn("asistidos por IA", card)
-        self.assertIn("ficheros tocados", card)
+        self.assertIn("líneas borradas", card)
+        self.assertIn("repos activos", card)
         self.assertIn("repos activos", (outdir / "card-square-dark.html").read_text(encoding="utf-8"))
         self.assertNotIn("\U0001f916", (outdir / "report.md").read_text(encoding="utf-8"))
 
@@ -326,7 +335,7 @@ class Pipeline(unittest.TestCase):
         self._render("--dataset", self.out / "dataset.json", "--narrative", npath, "--out", outdir, *extra, cfg=cpath)
         md = (outdir / "report.md").read_text(encoding="utf-8")
         self.assertIn("Contribution calendar", md)
-        self.assertIn("+560", md)
+        self.assertIn("**6,560**", md)
         png = outdir / "card-horizontal-dark.png"
         if not extra:
             self.assertEqual(render.png_size(png), (1200, 630))

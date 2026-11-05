@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import copy
 import hashlib
 import html
 import json
@@ -167,7 +166,7 @@ def _ai_paths(block: dict) -> list[str]:
     return sorted({p for p in paths if p.startswith("ai.")})
 
 
-def check_narrative(narr: dict, ds: dict, fmt: Fmt, dataset_bytes: bytes, private_names: list[str]):
+def check_narrative(narr: dict, ds: dict, fmt: Fmt, dataset_bytes: bytes):
     errors, warnings = [], []
     if not isinstance(narr, dict):
         return ["narrative.json must be an object"], []
@@ -237,9 +236,6 @@ def check_narrative(narr: dict, ds: dict, fmt: Fmt, dataset_bytes: bytes, privat
             lim = {"title": 60, "tagline": 110, "headline": 60}.get(k if k == "headline" else name, 320)
             if len(out) > lim:
                 warnings.append(f"{name}.{k}: {len(out)} chars (recommended <= {lim})")
-            for pn in private_names:
-                if re.search(rf"\b{re.escape(pn)}\b", literal, re.I):
-                    warnings.append(f"{name}.{k}: names private repo '{pn}' literally; use a placeholder so cards can anonymize it")
     return errors, warnings
 
 
@@ -252,32 +248,6 @@ def skeleton(ds: dict, lang: str, dataset_bytes: bytes) -> dict:
             "intro": {"text": "", "refs": ["totals.commits"]}, "stories": stories,
             "sections": {k: {"headline": "", "text": "", "refs": []} for k in NARRATIVE_SECTIONS},
             "cards": {"stories": [s["id"] for s in stories[:3]]}}
-
-
-# ============================================================================ anonymization
-
-def anonymize(ds: dict, strings: dict) -> tuple[dict, dict]:
-    v = copy.deepcopy(ds)
-    by_id, by_name = {}, {}
-    for r in v["repos"]["top"]:
-        if r.get("anon_index"):
-            label = strings["secret_project"].replace("{n}", str(r["anon_index"]))
-            by_id[r["id"]], by_name[r["name"]] = label, label
-            r["name"] = r["full_name"] = label
-    for f in v["files"]["top"]:
-        if f["repo_id"] in by_id:
-            f["repo"] = by_id[f["repo_id"]]
-            f["path"] = "\u2022\u2022\u2022/" + f["path"].rsplit("/", 1)[-1]
-    h = v["highlights"]
-    for k in ("first_commit", "last_commit", "biggest_commit", "biggest_cleanup"):
-        if h.get(k) and h[k]["repo_id"] in by_id:
-            h[k]["repo"] = by_id[h[k]["repo_id"]]
-    for a in h.get("atypical_commits", []):
-        if a["repo_id"] in by_id:
-            a["repo"] = by_id[a["repo_id"]]
-    for p in v["collaboration"]["shared_repo_people"]:
-        p["repos"] = [by_name.get(n, n) for n in p["repos"]]
-    return v, by_name
 
 
 # ============================================================================ fragments
@@ -319,8 +289,18 @@ class Frags:
             cls, icon, label = "tile", {"repos_active": "repo", "files_touched": "file"}[alt], self.s[alt]
             value = self.f.int(self.ds["totals"][alt])
         if layout == "stack":
-            return f'<div class="{cls}">{self.icon(icon)}<b>{esc(value)}</b><span>{esc(label)}</span></div>'
-        return f'<div class="{cls}"><span class="lab">{self.icon(icon)}{esc(label)}</span><b>{esc(value)}</b></div>'
+            return f'<div class="{cls}">{self.icon(icon)}{self._num(value)}<span>{esc(label)}</span></div>'
+        return f'<div class="{cls}"><span class="lab">{self.icon(icon)}{esc(label)}</span>{self._num(value)}</div>'
+
+    def num(self, path, cls=""):
+        """Tile figure. --len lets the CSS shrink long numbers to the tile width instead of overflowing."""
+        ok, v = resolve(self.ds, path)
+        if not ok:
+            raise KeyError(path)
+        return self._num(self.f.apply(v, None, path), cls)
+
+    def _num(self, text, cls=""):
+        return f'<b class="{cls}" style="--len:{len(text)}">{esc(text)}</b>'
 
     def icon(self, name, cls="ico"):
         body = self.icons.get(name) or self.icons["star"]
@@ -472,6 +452,9 @@ class Frags:
                        f'<td class="num add">+{self.f.int(r["lines_added"])}</td><td class="num del">\u2212{self.f.int(r["lines_deleted"])}</td>'
                        f'<td>{lang}</td><td class="share"><span class="sharebar"><span style="width:{r["share_pct"]}%"></span></span>'
                        f'<span class="num">{self.f.pct(r["share_pct"])}</span></td></tr>')
+        if self.ds["repos"]["private_hidden"]:
+            note = self.s["private_hidden"].replace("{n}", self.f.int(self.ds["repos"]["private_hidden"]))
+            out.append(f'<tr><td colspan="6" class="muted">{self.icon("lock")} {esc(note)}</td></tr>')
         return "".join(out) or self._empty_row(6)
 
     def files_table(self):
@@ -569,15 +552,6 @@ class Frags:
                 tiles += f'<div class="tile">{self.icon("clock")}<b>{self.f.hours(d["avg_hours_to_merge"])}</b><span>{esc(self.s["avg_merge"])}</span></div>'
             out.append(f'<h3 class="sub">{esc(label)}</h3><div class="tiles">{tiles}</div>')
         return "".join(out)
-
-    def atypical(self):
-        rows = self.ds["highlights"]["atypical_commits"]
-        if not rows:
-            return f'<p class="muted">{esc(self.s["atypical_none"])}</p>'
-        return '<table class="table"><tbody>' + "".join(
-            f'<tr><td class="mono">{esc(a["hash"])}</td><td>{esc(a["subject"])}</td><td class="muted">{esc(a["repo"])}</td>'
-            f'<td class="num add">+{self.f.int(a["lines_added"])}</td><td class="num del">\u2212{self.f.int(a["lines_deleted"])}</td></tr>'
-            for a in rows) + "</tbody></table>"
 
     # ---------------------------------------------------------------- stories
     def _story_stat(self, st):
@@ -682,8 +656,10 @@ class MdFrags:
             bar = "█" * max(1, round(r["share_pct"] / 10))
             rows.append(f"| {i} | {'🔒 ' if r['visibility'] != 'public' else ''}**{r['full_name']}** | {self.f.int(r['commits'])} | "
                         f"+{self.f.int(r['lines_added'])} / −{self.f.int(r['lines_deleted'])} | {r['top_language'] or '—'} | `{bar}` {self.f.pct(r['share_pct'])} |")
+        hidden = self.ds["repos"]["private_hidden"]
+        note = f"\n\n_🔒 {self.s['private_hidden'].replace('{n}', self.f.int(hidden))}_" if hidden else ""
         return (f"| # | {self.s['repo']} | {self.s['commits']} | {self.s['lines']} | {self.s['top_language']} | {self.s['share']} |\n"
-                "|--:|---|--:|--:|---|---|\n" + "\n".join(rows))
+                "|--:|---|--:|--:|---|---|\n" + "\n".join(rows) + note)
 
     def files_table(self):
         rows = [f"| `{x['path']}` | {x['repo']} | {self.f.int(x['commits'])} | {self.f.int(x['churn'])} |" for x in self.ds["files"]["top"]]
@@ -761,13 +737,6 @@ class MdFrags:
             return ""
         return (f"| | {self.s['contributions_total']} | {self.s['prs_opened']} | {self.s['prs_merged']} | {self.s['reviews']} | {self.s['issues_opened']} | {self.s['avg_merge']} |\n"
                 "|---|--:|--:|--:|--:|--:|--:|\n" + "\n".join(rows))
-
-    def atypical(self):
-        rows = self.ds["highlights"]["atypical_commits"]
-        if not rows:
-            return "_" + self.s["atypical_none"] + "_"
-        return "| Commit | | " + self.s["repo"] + " | " + self.s["lines"] + " |\n|---|---|---|--:|\n" + "\n".join(
-            f"| `{a['hash']}` | {a['subject'].replace('|', '/')} | {a['repo']} | +{self.f.int(a['lines_added'])} / −{self.f.int(a['lines_deleted'])} |" for a in rows)
 
     def stories(self):
         out = []
@@ -969,8 +938,7 @@ def main():
         return
     n_path = Path(a.narrative) if a.narrative else od / "narrative.json"
     narr = C.read_json(n_path)
-    private = [r["name"] for r in ds["repos"]["top"] if r.get("anon_index")]
-    errors, warnings = check_narrative(narr, ds, fmt, ds_bytes, private if cfg["privacy"]["anonymize_private"] else [])
+    errors, warnings = check_narrative(narr, ds, fmt, ds_bytes)
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
     if errors or (a.strict and warnings):
@@ -982,8 +950,6 @@ def main():
         return
 
     icons = {k: v for k, v in C.read_json(T / "icons.json").items() if not k.startswith("_")}
-    anon_ds, _ = anonymize(ds, strings) if cfg["privacy"]["anonymize_private"] else (ds, {})
-    report_ds = anon_ds if cfg["privacy"].get("anonymize_in_reports") else ds
     themes = ["dark", "light"] if cfg["theme"] == "both" else [cfg["theme"]]
     y = ds.get("yoy")
     meta = {
@@ -991,8 +957,7 @@ def main():
         "label": ds["period"]["label"],
         "period_text": f'{fmt.date(ds["period"]["start"])} – {fmt.date(ds["period"]["end"])}',
         "yoy_title": strings["yoy_title"].replace("{prev}", y["previous_label"]) if y else "",
-        "method_text": strings["method_text"].replace("{patterns}", str(ds["sources"]["exclusion_patterns"]))
-                                             .replace("{thr}", fmt.int(ds["sources"]["atypical_threshold_lines"])),
+        "method_text": strings["method_text"].replace("{patterns}", str(ds["sources"]["exclusion_patterns"])),
         "hide": {"yoy": "" if y else "hidden",
                  "enrichment": "" if any(v.get("available") for v in (ds.get("enrichment") or {}).values()) else "hidden",
                  "ai": "" if ds["ai"]["assisted_commits"] and not _ai_hidden(ds) else "hidden",
@@ -1001,7 +966,7 @@ def main():
         "busiest_day": fmt.date(ds["calendar"]["busiest_day"]["date"]) if ds["calendar"]["busiest_day"] else strings["no_data"],
         "peak_weekday": fmt.weekday(ds["time"]["peak_weekday"]) if ds["time"]["peak_weekday"] is not None else strings["no_data"],
         "peak_hour": fmt.hour(ds["time"]["peak_hour"]) if ds["time"]["peak_hour"] is not None else strings["no_data"],
-        "top_repo": anon_ds["repos"]["top"][0]["name"] if ds["repos"]["top"] else strings["no_data"],
+        "top_repo": ds["repos"]["top"][0]["name"] if ds["repos"]["top"] else strings["no_data"],
         "top_language": ds["languages"]["top"][0]["name"] if ds["languages"]["top"] else strings["no_data"],
         "net_sign": "+" if ds["totals"]["lines_net"] >= 0 else "\u2212",
     }
@@ -1014,7 +979,7 @@ def main():
             continue
         tpl = (T / f"{kind}.html").read_text(encoding="utf-8")
         for th in themes:
-            ctx = Context(anon_ds, narr, fmt, strings, icons, frags(anon_ds), meta | {"theme": th, "kind": kind, "w": w, "h": h})
+            ctx = Context(ds, narr, fmt, strings, icons, frags(ds), meta | {"theme": th, "kind": kind, "w": w, "h": h})
             html_out = od / f"{kind}-{th}.html"
             html_out.write_text(fill(tpl, ctx), encoding="utf-8", newline="\n")
             written.append(html_out)
@@ -1029,12 +994,12 @@ def main():
                 else:
                     print(f"note: no headless browser found; open {html_out.name} at {w}x{h} to capture it", file=sys.stderr)
     if "report-html" in cfg["outputs"]:
-        ctx = Context(report_ds, narr, fmt, strings, icons, frags(report_ds), meta | {"theme": meta["theme_default"]})
+        ctx = Context(ds, narr, fmt, strings, icons, frags(ds), meta | {"theme": meta["theme_default"]})
         p = od / "report.html"
         p.write_text(fill((T / "report.html").read_text(encoding="utf-8"), ctx), encoding="utf-8", newline="\n")
         written.append(p)
     if "report-md" in cfg["outputs"]:
-        ctx = Context(report_ds, narr, fmt, strings, icons, frags(report_ds), meta, MdFrags(report_ds, narr, fmt, strings))
+        ctx = Context(ds, narr, fmt, strings, icons, frags(ds), meta, MdFrags(ds, narr, fmt, strings))
         p = od / "report.md"
         text = fill((T / "report.md").read_text(encoding="utf-8"), ctx, escape=False)
         p.write_text(re.sub(r"\n{3,}", "\n\n", text), encoding="utf-8", newline="\n")
