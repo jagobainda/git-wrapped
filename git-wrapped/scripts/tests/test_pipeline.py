@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
@@ -163,7 +164,7 @@ class Pipeline(unittest.TestCase):
 
     def test_collaboration(self):
         c = self.ds["collaboration"]
-        self.assertEqual(c["coauthors"], [{"name": "Bob Builder", "commits": 1}])
+        self.assertEqual(c["coauthors"], [{"name": "Bob Builder", "commits": 1, "login": None, "avatar_file": None, "avatar_url": None}])
         self.assertEqual(c["commits_with_coauthors"], 3)
         self.assertEqual(c["coauthored_by_you"], 1)
         self.assertEqual([(p["name"], p["their_commits"]) for p in c["shared_repo_people"]],
@@ -395,6 +396,46 @@ class Remote(unittest.TestCase):
         viewer = {"login": "Ana", "avatarUrl": "https://avatars.githubusercontent.com/u/42?v=4"}
         self.assertEqual(enrich.remote_identity_emails(viewer, {"commits": [{"email": "ana@work.example"}]}),
                          ["42+ana@users.noreply.github.com", "ana@users.noreply.github.com", "ana@work.example"])
+
+    def test_people_avatars(self):
+        import enrich
+        ana, carol, ci = "a" * 40, "b" * 40, "c" * 40
+        base = {"repo": "acme/web", "committed": "2026-03-01T10:00:00Z", "parents": ["0" * 40], "authored": "2026-03-01T10:00:00Z"}
+        commits = [base | {"oid": ana, "name": "Ana Dev", "email": "ana@example.com",
+                           "message": "feat: x\n\nCo-authored-by: Bob Builder <bob@example.com>"},
+                   base | {"oid": carol, "name": "Carol", "email": "7+carol@users.noreply.github.com", "message": "fix: y"},
+                   base | {"oid": ci, "name": "dependabot[bot]", "email": "bot@example.com", "message": "chore: bump"}]
+        avatar = "https://avatars.githubusercontent.com/u/{}?s=64&v=4"
+
+        class Gh(C.Runner):
+            def cli_json(self, program, args, label=""):
+                C.validate_cli_args(program, args)
+                self._record(program, args, 0, 0, label)
+                q = args[3]
+                self.query = q
+                return 0, {"data": {
+                    "p1": {"object": {"authors": {"nodes": [{"email": "ana@example.com", "user": {"login": "ana", "avatarUrl": avatar.format(1)}},
+                                                            {"email": "bob@example.com", "user": {"login": "bob", "avatarUrl": avatar.format(2)}}]}}},
+                    "p0": {"login": "Carol", "avatarUrl": avatar.format(7)}}}, ""
+
+        raw = Path(tempfile.mkdtemp(prefix="git-wrapped-people-"))
+        fake_download = lambda url, dest: (dest.with_name(dest.name + ".png").write_bytes(b"png"), dest.name + ".png")[1]
+        try:
+            (raw / "web.meta.log").write_bytes(b"".join(enrich._meta_record(c) for c in commits))
+            cos = [{"meta_file": "web.meta.log", "platform": "github", "owner": "acme", "name": "web"}]
+            runner = Gh()
+            with mock.patch.object(enrich, "_download_image", fake_download):
+                name = enrich.github_people(runner, raw, cos, C.Identity(["ana@example.com"], []),
+                                            {"start": "2026-01-01", "end": "2026-12-31"}, 2, [])
+            people = C.read_json(raw / name)
+            self.assertEqual(people, {
+                "7+carol@users.noreply.github.com": {"login": "Carol", "avatar_url": avatar.format(7), "avatar_file": "avatars/carol.png"},
+                "bob@example.com": {"login": "bob", "avatar_url": avatar.format(2), "avatar_file": "avatars/bob.png"}})
+            self.assertIn(f'object(oid:"{ana}")', runner.query)          # co-author resolved through the user's commit
+            self.assertIn('user(login:"carol")', runner.query)           # noreply: no commit lookup needed
+            self.assertNotIn(ci, runner.query)                             # bots are never looked up
+        finally:
+            remove_tree(raw)
 
     def test_avatar_from_path(self):
         import enrich

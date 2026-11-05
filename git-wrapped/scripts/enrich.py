@@ -7,6 +7,7 @@ Called by collect.py when `enrich.enabled` is true:
     as synthetic raw logs with the same format as `git log`, so build_dataset.py treats them
     like any other checkout.
   - fetch_avatar: profile picture for the cards (raw/avatar.<ext>).
+  - github_people: login and avatar of collaborators (raw/people.json, raw/avatars/).
   - run: PRs, reviews, issues, contribution totals and repo visibility -> raw/enrich.json.
 Every call is validated by common.validate_cli_args (GraphQL queries only, GETs only).
 """
@@ -19,7 +20,7 @@ import re
 import shutil
 import sys
 import urllib.request
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -52,6 +53,11 @@ TRAILER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*:\s+\S")
 REMOTE_SOURCE = "github-api"
 AVATAR_MAX_BYTES = 2 * 1024 * 1024
 AVATAR_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
+AVATAR_HOST = "https://avatars.githubusercontent.com/"
+NOREPLY = re.compile(r"^(?:\d+\+)?([a-z0-9][a-z0-9-]*)@users\.noreply\.github\.com$")
+SHA1 = re.compile(r"^[0-9a-f]{40}$")
+PEOPLE_MAX = 40       # collaborators resolved, by commit count (the report shows 8 per list)
+PEOPLE_BATCH = 40
 
 
 def _year_chunks(start: str, end: str):
@@ -251,13 +257,7 @@ def fetch_avatar(source, viewer: dict | None, raw: Path, base: Path, warnings) -
             return {}
     try:
         if re.match(r"^https://", str(source)):
-            with urllib.request.urlopen(urllib.request.Request(source, headers={"User-Agent": "git-wrapped"}), timeout=20) as r:
-                ext = AVATAR_TYPES.get(r.headers.get_content_type())
-                body = r.read(AVATAR_MAX_BYTES + 1)
-            if not ext or len(body) > AVATAR_MAX_BYTES:
-                raise ValueError("not a supported image (png, jpg, gif, webp; max 2 MiB)")
-            (raw / f"avatar.{ext}").write_bytes(body)
-            return {"avatar_file": f"avatar.{ext}", "avatar_url": source}
+            return {"avatar_file": _download_image(source, raw / "avatar"), "avatar_url": source}
         p = Path(str(source)).expanduser()
         p = p if p.is_absolute() else base / p
         ext = p.suffix.lower().lstrip(".").replace("jpeg", "jpg")
@@ -268,6 +268,106 @@ def fetch_avatar(source, viewer: dict | None, raw: Path, base: Path, warnings) -
     except Exception as e:  # the avatar is cosmetic: fall back to initials
         warnings.append(f"avatar not available ({e}); using initials")
         return {}
+
+
+def _download_image(url: str, dest: Path) -> str:
+    """Write `dest`.<ext> from an https image URL; returns the file name."""
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "git-wrapped"}), timeout=20) as r:
+        ext = AVATAR_TYPES.get(r.headers.get_content_type())
+        body = r.read(AVATAR_MAX_BYTES + 1)
+    if not ext or len(body) > AVATAR_MAX_BYTES:
+        raise ValueError("not a supported image (png, jpg, gif, webp; max 2 MiB)")
+    out = dest.with_name(f"{dest.name}.{ext}")
+    out.write_bytes(body)
+    return out.name
+
+
+# ----------------------------------------------------------------------------- collaborators' avatars
+
+def _people_candidates(raw: Path, checkouts, identity: C.Identity, period: dict):
+    """Other authors and co-authors in the period, keyed by (mailmapped) email like the dataset.
+    Returns (commit counts, {email: (owner/name, oid, email as GitHub sees it)}) for GitHub repos."""
+    count, sample = Counter(), {}
+    for c in checkouts:
+        path = raw / c["meta_file"]
+        repo = f"{c['owner']}/{c['name']}" if c["platform"] == "github" and c.get("owner") else None
+        if not path.exists():
+            continue
+        for rec in C.iter_file_records(path):
+            d = C.parse_meta_record(rec)
+            if not d or not C.in_period(d["author_date"], period):
+                continue
+            if C.is_user_commit(d, identity):
+                people = [(m.group(1).strip(), m.group(2).strip().lower()) for t in d["trailers"] if (m := C.COAUTHOR.match(t))]
+                people = [(n, e, e) for n, e in people]
+            elif len(d["parents"]) <= 1:
+                people = [(d["name"], d["email"].lower(), d["raw_email"].lower())]
+            else:
+                continue
+            for name, key, gh_email in people:
+                if not key or identity.matches((name, key)) or C.BOT.search(f"{name} {key}"):
+                    continue
+                count[key] += 1
+                if repo and key not in sample and SHA1.match(d["hash"]):
+                    sample[key] = (repo, d["hash"], gh_email)
+    return count, sample
+
+
+def _people_query(jobs) -> str:
+    parts = []
+    for i, (kind, a, b) in enumerate(jobs):
+        if kind == "user":
+            parts.append(f"p{i}:user(login:{json.dumps(a)}){{login avatarUrl(size:64)}}")
+        else:
+            owner, name = a.split("/")
+            parts.append(f"p{i}:repository(owner:{json.dumps(owner)},name:{json.dumps(name)}){{object(oid:{json.dumps(b)})"
+                         "{...on Commit{authors(first:10){nodes{email user{login avatarUrl(size:64)}}}}}}")
+    return "query{" + " ".join(parts) + "}"
+
+
+def github_people(runner: C.Runner, raw: Path, checkouts, identity: C.Identity, period: dict, workers: int, warnings) -> str:
+    """GitHub login and avatar of the most active collaborators -> raw/people.json and raw/avatars/.
+    noreply emails name the login; any other email is resolved through one of its commits, using
+    the same attribution GitHub applies (Commit.authors also lists co-authors)."""
+    count, sample = _people_candidates(raw, checkouts, identity, period)
+    jobs, keys = [], []
+    for key in sorted(count, key=lambda k: (-count[k], k))[:PEOPLE_MAX]:
+        m = NOREPLY.match(key)
+        if m:
+            jobs.append(("user", m.group(1), None))
+        elif key in sample and all(SAFE.match(p) for p in sample[key][0].split("/")):
+            jobs.append(("commit", sample[key][0], sample[key][1]))
+        else:
+            continue
+        keys.append(key)
+    found = {}
+    for i in range(0, len(jobs), PEOPLE_BATCH):
+        data, err = _graphql(runner, _people_query(jobs[i:i + PEOPLE_BATCH]), "enrich:github-people")
+        if data is None:
+            warnings.append(f"collaborator avatars: query failed: {err.strip()[:200]}")
+            continue
+        for j, (kind, _, _) in enumerate(jobs[i:i + PEOPLE_BATCH]):
+            node, key = data.get(f"p{j}") or {}, keys[i + j]
+            if kind == "commit":
+                authors = ((node.get("object") or {}).get("authors") or {}).get("nodes") or []
+                node = next((a["user"] for a in authors if a.get("user") and (a.get("email") or "").lower() == sample[key][2]), {})
+            if node.get("login") and SAFE.match(node["login"]) and (node.get("avatarUrl") or "").startswith(AVATAR_HOST):
+                found[key] = {"login": node["login"], "avatar_url": node["avatarUrl"]}
+    urls = {p["login"].lower(): p["avatar_url"] for p in found.values()}
+    (raw / "avatars").mkdir(exist_ok=True)
+
+    def download(item):
+        try:
+            return item[0], "avatars/" + _download_image(item[1], raw / "avatars" / item[0])
+        except Exception:
+            return item[0], None
+
+    with cf.ThreadPoolExecutor(workers) as ex:
+        files = dict(ex.map(download, sorted(urls.items())))
+    if None in files.values():
+        warnings.append(f"collaborator avatars: {sum(v is None for v in files.values())} could not be downloaded; using identicons")
+    C.write_json(raw / "people.json", {k: v | {"avatar_file": files.get(v["login"].lower())} for k, v in sorted(found.items())})
+    return "people.json"
 
 
 # ----------------------------------------------------------------------------- PRs, reviews, issues

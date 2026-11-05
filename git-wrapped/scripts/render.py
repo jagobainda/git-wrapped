@@ -271,15 +271,19 @@ def identicon(seed: str) -> str:
 
 
 class Frags:
-    def __init__(self, ds, narr, fmt: Fmt, strings, icons, avatar_uri=None):
-        self.ds, self.n, self.f, self.s, self.icons, self.avatar_uri = ds, narr, fmt, strings, icons, avatar_uri
+    def __init__(self, ds, narr, fmt: Fmt, strings, icons, raw_dir: Path | None = None):
+        self.ds, self.n, self.f, self.s, self.icons, self.raw = ds, narr, fmt, strings, icons, raw_dir
 
     # ---------------------------------------------------------------- profile
+    def _avatar(self, file, seed):
+        """Downloaded photo embedded as a data URI, or the GitHub-style identicon."""
+        uri = data_uri(self.raw / file) if file and self.raw else None
+        inner = f'<img src="{uri}" alt="">' if uri else identicon(seed)
+        return f'<span class="avatar">{inner}</span>'
+
     def avatar(self):
-        if self.avatar_uri:
-            return f'<span class="avatar"><img src="{self.avatar_uri}" alt=""></span>'
         prof = self.ds["profile"]
-        return f'<span class="avatar">{identicon(prof.get("login") or prof["display_name"])}</span>'
+        return self._avatar(prof.get("avatar_file"), prof.get("login") or prof["display_name"])
 
     def ai_tile(self, layout="stack", alt="repos_active"):
         """AI tile when the AI section is shown; otherwise the `alt` total (repos_active, files_touched)."""
@@ -500,7 +504,7 @@ class Frags:
             cw = lambda n: self.s["commit" if n == 1 else "commits"]
             extra = (f'{p["commits"]} {cw(p["commits"])}' if key == "co" else
                      f'{p["shared_repos"]} repo{"s" if p["shared_repos"] != 1 else ""} · {p["their_commits"]} {cw(p["their_commits"])}')
-            out.append(f'<li><span class="avatar">{identicon(p["name"])}</span><span><b>{esc(p["name"])}</b>'
+            out.append(f'<li>{self._avatar(p.get("avatar_file"), p["name"])}<span><b>{esc(p["name"])}</b>'
                        f'<em>{esc(extra)}</em></span></li>')
         return '<ul class="people">' + "".join(out) + "</ul>"
 
@@ -686,9 +690,10 @@ class MdFrags:
         if not rows:
             return "_" + self.s["none_yet"] + "_"
         cw = lambda n: self.s["commit" if n == 1 else "commits"]
+        img = lambda p: f'<img src="{p["avatar_url"]}" width="20" height="20" alt=""> ' if p.get("avatar_url") else ""
         if kind == "co":
-            return "\n".join(f"- **{p['name']}** · {p['commits']} {cw(p['commits'])}" for p in rows)
-        return "\n".join(f"- **{p['name']}** · {p['shared_repos']} repo{'s' if p['shared_repos'] != 1 else ''} · "
+            return "\n".join(f"- {img(p)}**{p['name']}** · {p['commits']} {cw(p['commits'])}" for p in rows)
+        return "\n".join(f"- {img(p)}**{p['name']}** · {p['shared_repos']} repo{'s' if p['shared_repos'] != 1 else ''} · "
                          f"{p['their_commits']} {cw(p['their_commits'])}" for p in rows)
 
     def avatar(self):
@@ -971,8 +976,7 @@ def main():
         "net_sign": "+" if ds["totals"]["lines_net"] >= 0 else "\u2212",
     }
     od.mkdir(parents=True, exist_ok=True)
-    avatar_uri = data_uri(od / "raw" / ds["profile"]["avatar_file"]) if ds["profile"].get("avatar_file") else None
-    frags = lambda d: Frags(d, narr, fmt, strings, icons, avatar_uri)
+    frags = lambda d: Frags(d, narr, fmt, strings, icons, od / "raw")
     written = []
     for kind, (w, h) in CARDS.items():
         if kind not in cfg["outputs"]:

@@ -5,7 +5,7 @@
       -> JSON on stdout: repos found, identity candidates, authenticated platform CLIs.
   python collect.py run --config wrapped.config.json
       -> out/<label>/raw/: <slug>.meta.log, <slug>.numstat.log, manifest.json, commands.jsonl
-         (+ enrich.json, avatar.<ext> and gh-*.log for GitHub commits not present locally)
+         (+ enrich.json, avatar.<ext>, people.json + avatars/ and gh-*.log for GitHub commits not present locally)
 
 Never modifies any repository: every git call is checked against common.validate_git_args.
 """
@@ -419,6 +419,8 @@ def cmd_run(args):
                    "commits_added": sum(c["user_commits_claimed"] for c in remote_checkouts)} if remote else None,
         "warnings": warnings,
     }
+    if github_on and viewer:
+        manifest["people_file"] = enrich.github_people(runner, raw, manifest["checkouts"], identity, period, workers, warnings)
     if cfg["enrich"]["enabled"]:
         manifest["enrichment_file"] = enrich.run(cfg, manifest, runner, raw, warnings, viewer)
     C.write_json(raw / "manifest.json", manifest)

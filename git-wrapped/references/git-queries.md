@@ -128,6 +128,14 @@ query($login:String!,$from:DateTime!,$to:DateTime!,$prCursor:String,$rvCursor:St
 - La visibilidad de los repos (`isPrivate`) se consulta en una sola query con alias (`r0: repository(owner:…,name:…){isPrivate}`), en lotes de 50.
 - Tiempo hasta merge = `mergedAt − createdAt` de las PRs mergeadas. Se guardan la media y la mediana.
 
+### GitHub: fotos de los colaboradores
+
+Para los co-autores y las personas que comparten repos contigo (los 40 con más commits en el periodo, sin bots), en una query con alias:
+- Email `[<id>+]<login>@users.noreply.github.com`: `user(login:…){login avatarUrl(size:64)}`.
+- Cualquier otro email, si la persona tiene un commit en un repo de GitHub: `repository(…){object(oid:…){...on Commit{authors(first:10){nodes{email user{login avatarUrl(size:64)}}}}}}`. `authors` aplica la misma atribución que GitHub e incluye los co-autores, así que para un co-autor basta con tu propio commit.
+
+Las fotos se descargan solo de `avatars.githubusercontent.com` a `raw/avatars/<login>.<ext>`; el mapa email → `{login, avatar_url, avatar_file}` queda en `raw/people.json`. Quien no se resuelve se queda con su identicon.
+
 ### GitHub: commits que faltan en local
 
 Medido en un caso real: 634 commits en los repos locales frente a 1 383 contribuciones en el perfil. La diferencia no está en Git: son repos que no estaban clonados (privados incluidos), commits hechos en la web o por automatizaciones y no traídos con `pull`, y contribuciones que no son commits (PRs, reviews, issues). `contributionsCollection` no sirve para recuperarlos: los commits de repos privados salen como `restrictedContributionsCount`, sin desglose, incluso con el token del propio usuario.

@@ -25,8 +25,7 @@ CONVENTIONAL = re.compile(r"^(feat|fix|docs|style|refactor|perf|test|build|ci|ch
 CONV_PREFIX = re.compile(r"^\w+(\([^)]*\))?!?:\s*")
 FIX = re.compile(r"\b(fix|fixes|fixed|fixing|hotfix|bugfix|arregl\w*|corrig\w*|correg\w*|solucion\w*)\b", re.I)
 WORD = re.compile(r"[^\W\d_][\w'-]*", re.U)
-BOT = re.compile(r"\[bot\]|\bbot@|dependabot|renovate|github-actions|gitlab-bot|snyk-bot|semantic-release|greenkeeper", re.I)
-COAUTHOR = re.compile(r"^co-authored-by:\s*(.*?)\s*<([^>]*)>", re.I)
+BOT, COAUTHOR = C.BOT, C.COAUTHOR
 
 
 def pct(a, b, nd=1):
@@ -127,6 +126,8 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
     ai = AIDetector(cfg.get("ai_patterns_extra"))
     stop = set(C.load_ref("stopwords.json")["words"])
     enrich = C.read_json(raw / manifest["enrichment_file"]) if manifest.get("enrichment_file") and (raw / manifest["enrichment_file"]).exists() else {}
+    people_path = raw / manifest["people_file"] if manifest.get("people_file") else None
+    people = C.read_json(people_path) if people_path and people_path.exists() else {}
     vis_map = {}
     for plat in enrich.values():
         vis_map.update((plat or {}).get("visibility") or {})
@@ -229,7 +230,7 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
         "files": _files(public, projects),
         "highlights": _highlights(public, projects),
         "messages": _messages(user, public, stop),
-        "collaboration": _collab(user, others, other_names, coauthored_by_you, identity, ai, projects, hidden),
+        "collaboration": _collab(user, others, other_names, coauthored_by_you, identity, ai, projects, hidden, people),
         "ai": _ai(user, ai) | {"enabled": show_ai},
         "enrichment": _enrichment(enrich, period),
     }
@@ -498,7 +499,8 @@ def _messages(user, shown, stop):
     }
 
 
-def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects, hidden):
+def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects, hidden, people):
+    gh = lambda key: {f: (people.get(key) or {}).get(f) for f in ("login", "avatar_file", "avatar_url")}
     co = Counter()
     co_names = defaultdict(Counter)
     for u in user:
@@ -517,7 +519,7 @@ def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects
             co[key] += 1
             co_names[key][name] += 1
     best_name = lambda cnt: sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
-    coauthors = [{"name": best_name(co_names[k]), "commits": c} for k, c in co.items()]
+    coauthors = [{"name": best_name(co_names[k]), "commits": c} | gh(k) for k, c in co.items()]
     coauthors.sort(key=lambda r: (-r["commits"], r["name"].lower()))
     mine = {u["project"] for u in user}
     shared = []
@@ -526,7 +528,7 @@ def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects
         if common:
             shared.append({"name": best_name(other_names[key]), "shared_repos": len(common),
                            "their_commits": sum(per[p] for p in common),
-                           "repos": sorted(projects[p]["name"] for p in common if p not in hidden)})
+                           "repos": sorted(projects[p]["name"] for p in common if p not in hidden)} | gh(key))
     shared.sort(key=lambda r: (-r["shared_repos"], -r["their_commits"], r["name"].lower()))
     co_commits = sum(1 for u in user if any(COAUTHOR.match(t) for t in u["trailers"]))
     return {"coauthors": coauthors[:10], "coauthor_count": len(coauthors),

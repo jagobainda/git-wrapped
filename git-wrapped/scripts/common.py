@@ -371,6 +371,10 @@ def parse_meta_record(rec: bytes) -> dict | None:
     return d
 
 
+BOT = re.compile(r"\[bot\]|\bbot@|dependabot|renovate|github-actions|gitlab-bot|snyk-bot|semantic-release|greenkeeper", re.I)
+COAUTHOR = re.compile(r"^co-authored-by:\s*(.*?)\s*<([^>]*)>", re.I)
+
+
 def is_user_commit(rec: dict, identity: Identity) -> bool:
     return identity.matches((rec["name"], rec["email"]), (rec["raw_name"], rec["raw_email"]))
 
