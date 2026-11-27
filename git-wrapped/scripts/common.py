@@ -108,6 +108,8 @@ ALLOWED_CLI = {
 # open terminal is not refreshed). `shutil.which` also resolves az.cmd on Windows.
 KNOWN_CLI_PATHS = {
     "gh": [r"C:\Program Files\GitHub CLI\gh.exe", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"],
+    "glab": [r"C:\Program Files\glab\glab.exe", r"C:\Program Files (x86)\glab\glab.exe",
+             "/opt/homebrew/bin/glab", "/usr/local/bin/glab", "/usr/bin/glab"],
     "az": [r"C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd",
            r"C:\Program Files (x86)\Microsoft SDKs\Azure\CLI2\wbin\az.cmd",
            "/opt/homebrew/bin/az", "/usr/local/bin/az", "/usr/bin/az"],

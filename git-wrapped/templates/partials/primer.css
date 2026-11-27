@@ -25,6 +25,7 @@ html, body { margin: 0; padding: 0; }
 body { background: var(--bg); color: var(--fg); font-family: var(--font); -webkit-font-smoothing: antialiased; }
 .mono { font-family: var(--mono); }
 .hidden { display: none !important; }   /* meta.hide.* toggles optional blocks */
+svg { direction: ltr; }                  /* charts keep their axes and labels left to right in RTL languages */
 .muted { color: var(--fg-muted); }
 .ico { width: 1em; height: 1em; display: inline-block; vertical-align: -0.125em; flex: none; }
 .hm .l0 { fill: var(--hm-0); } .hm .l1 { fill: var(--hm-1); } .hm .l2 { fill: var(--hm-2); }

@@ -44,6 +44,9 @@ class Fmt:
     def __init__(self, strings: dict):
         self.s, self.f = strings, strings["format"]
         self.seps = str.maketrans({",": self.f["thousands"], ".": self.f["decimal"]})
+        first = 6 if self.f["week_start"] == "sunday" else 0
+        self.week = [(first + i) % 7 for i in range(7)]   # display order; the dataset is Monday first
+        self.h12 = self.f["clock"] == "12h"
 
     def int(self, v) -> str:
         return f"{int(round(v)):,}".translate(self.seps)
@@ -77,7 +80,12 @@ class Fmt:
         return self.s["weekday_names"][int(i)]
 
     def hour(self, h) -> str:
-        return f"{int(h):02d}:00"
+        h = int(h)
+        return f"{h % 12 or 12}\u00a0{'AM' if h < 12 else 'PM'}" if self.h12 else f"{h:02d}:00"
+
+    def hour_tick(self, h) -> str:
+        """Short hour for chart axes: 03 or 3a."""
+        return f"{h % 12 or 12}{'a' if h < 12 else 'p'}" if self.h12 else f"{h:02d}"
 
     def hours(self, v) -> str:
         return f"{self.num1(v)}\u00a0h"
@@ -109,6 +117,7 @@ class Fmt:
 
 
 SLOT = re.compile(r"\{\w+\}")
+FORMAT_CHOICES = {"week_start": ("monday", "sunday"), "clock": ("24h", "12h"), "dir": ("ltr", "rtl")}
 
 
 def _strings_diff(ref, got, path="") -> list[str]:
@@ -143,6 +152,8 @@ def load_strings(lang: str, config_dir: Path) -> dict:
         raise ValueError(f"no strings for lang '{lang}': translate templates/i18n.json[\"en\"] into {path}")
     strings = C.read_json(path)
     problems = _strings_diff(builtin["en"], strings)
+    problems += [f"format.{k}: must be {' or '.join(v)}" for k, v in FORMAT_CHOICES.items()
+                 if not problems and strings["format"][k] not in v]
     if problems:
         raise ValueError(f"{path.name}: " + "; ".join(problems))
     return strings
@@ -379,7 +390,7 @@ class Frags:
         days = cal["days"]
         import datetime as dt
         start = dt.date.fromisoformat(days[0]["date"])
-        off = start.weekday()
+        off = self.f.week.index(start.weekday())
         cols = (len(days) + off + 6) // 7
         lx = (font * 2.4) if labels else 0
         ty = (font + 6) if labels else 0
@@ -394,15 +405,16 @@ class Frags:
             c, r = idx // 7, idx % 7
             x, y = lx + c * step, ty + r * step
             month = d["date"][5:7]
-            # label a month on the first column whose Monday belongs to it (GitHub-like)
+            # label a month on the first column whose top day belongs to it (GitHub-like)
             if labels and r == 0 and d["date"][8:10] <= "07" and month != last_m and c < cols - 1:
                 out.append(f'<text x="{x:g}" y="{font:g}" font-size="{font}">{esc(self.s["month_short"][int(month) - 1])}</text>')
                 last_m = month
             title = f'{d["count"]} {unit} · {self.f.date(d["date"])}'
             out.append(f'<rect class="l{d["level"]}" x="{x:g}" y="{y:g}" width="{cell}" height="{cell}" rx="{radius}"><title>{esc(title)}</title></rect>')
         if labels:
-            for r in (0, 2, 4):
-                out.append(f'<text x="0" y="{ty + r * step + cell - 1:g}" font-size="{font}">{esc(self.s["weekday_short"][r])}</text>')
+            for r, wd in enumerate(self.f.week):
+                if wd in (0, 2, 4):  # Mon, Wed, Fri
+                    out.append(f'<text x="0" y="{ty + r * step + cell - 1:g}" font-size="{font}">{esc(self.s["weekday_short"][wd])}</text>')
         out.append("</svg>")
         return "".join(out)
 
@@ -434,10 +446,11 @@ class Frags:
         return "".join(out)
 
     def hours_chart(self, **kw):
-        return self.bars(self.ds["time"]["by_hour"], [f"{h:02d}" for h in range(24)], label_every=3, **kw)
+        return self.bars(self.ds["time"]["by_hour"], [self.f.hour_tick(h) for h in range(24)], label_every=3, **kw)
 
     def weekday_chart(self, **kw):
-        return self.bars(self.ds["time"]["by_weekday"], self.s["weekday_short"], **kw)
+        wd = self.ds["time"]["by_weekday"]
+        return self.bars([wd[i] for i in self.f.week], [self.s["weekday_short"][i] for i in self.f.week], **kw)
 
     def months_chart(self, **kw):
         ms = self.ds["calendar"]["months"]
@@ -450,15 +463,15 @@ class Frags:
         cw, ch = (w - lx) / 24, (h - ty) / 7
         out = [f'<svg class="chart" viewBox="0 0 {w} {h}" width="100%" role="img">']
         for hgt in range(0, 24, 3):
-            out.append(f'<text x="{lx + hgt * cw + cw / 2:.1f}" y="11" font-size="11" text-anchor="middle">{hgt:02d}</text>')
-        for r in range(7):
-            out.append(f'<text x="0" y="{ty + r * ch + ch / 2 + 4:.1f}" font-size="11">{esc(self.s["weekday_short"][r])}</text>')
+            out.append(f'<text x="{lx + hgt * cw + cw / 2:.1f}" y="11" font-size="11" text-anchor="middle">{esc(self.f.hour_tick(hgt))}</text>')
+        for row, r in enumerate(self.f.week):
+            out.append(f'<text x="0" y="{ty + row * ch + ch / 2 + 4:.1f}" font-size="11">{esc(self.s["weekday_short"][r])}</text>')
             for c in range(24):
                 v = p[r][c]
                 rad = (min(cw, ch) / 2 - 2) * math.sqrt(v / mx) if v else 1.2
                 attr = 'class="dot"' if v else 'style="fill:var(--border)"'
-                out.append(f'<circle {attr} cx="{lx + c * cw + cw / 2:.1f}" cy="{ty + r * ch + ch / 2:.1f}" r="{rad:.1f}">'
-                           f'<title>{esc(self.s["weekday_names"][r])} {c:02d}h: {v}</title></circle>')
+                out.append(f'<circle {attr} cx="{lx + c * cw + cw / 2:.1f}" cy="{ty + row * ch + ch / 2:.1f}" r="{rad:.1f}">'
+                           f'<title>{esc(self.s["weekday_names"][r])} {esc(self.f.hour(c))}: {v}</title></circle>')
         out.append("</svg>")
         return "".join(out)
 
@@ -766,7 +779,7 @@ class MdFrags:
         import datetime as dt
         days = _calendar_source(self.ds, self.s)[0]["days"]
         start = dt.date.fromisoformat(days[0]["date"])
-        off = start.weekday()
+        off = self.f.week.index(start.weekday())
         cols = (len(days) + off + 6) // 7
         grid =[[" "] * cols for _ in range(7)]
         chars = "·░▒▓█"
@@ -782,8 +795,8 @@ class MdFrags:
                     header[c:c + 3] = list(lab.ljust(3))
                 last = m
         rows = ["    " + "".join(header).rstrip()]
-        for r in range(7):
-            rows.append(f'{self.s["weekday_short"][r]:<3} ' + "".join(grid[r]))
+        for r, wd in enumerate(self.f.week):
+            rows.append(f'{self.s["weekday_short"][wd]:<3} ' + "".join(grid[r]))
         rows.append(f'\n{self.s["less"]} · ░ ▒ ▓ █ {self.s["more"]}')
         return "```text\n" + "\n".join(rows) + "\n```"
 
@@ -801,13 +814,13 @@ class MdFrags:
     def hours_chart(self):
         hs = self.ds["time"]["by_hour"]
         return ("```mermaid\nxychart-beta\n"
-                f"    x-axis [{', '.join(self._q(f'{h:02d}') for h in range(24))}]\n"
+                f"    x-axis [{', '.join(self._q(self.f.hour_tick(h)) for h in range(24))}]\n"
                 f"    y-axis {self._q(self.s['commits'])} 0 --> {max(hs + [1])}\n    bar [{', '.join(map(str, hs))}]\n```")
 
     def weekday_table(self):
         wd = self.ds["time"]["by_weekday"]
         mx = max(wd + [1])
-        rows = [f"| {self.s['weekday_names'][i].capitalize()} | {'█' * round(12 * v / mx) or ('▏' if v else '')} {v} |" for i, v in enumerate(wd)]
+        rows = [f"| {self.s['weekday_names'][i].capitalize()} | {'█' * round(12 * v / mx) or ('▏' if v else '')} {v} |" for i, v in ((i, wd[i]) for i in self.f.week)]
         return f"| {self.s['by_weekday']} | {self.s['commits']} |\n|---|---|\n" + "\n".join(rows)
 
     def lang_pie(self):
@@ -1194,7 +1207,7 @@ def main():
     themes = ["dark", "light"] if cfg["theme"] == "both" else [cfg["theme"]]
     y = ds.get("yoy")
     meta = {
-        "lang": lang, "theme_default": {"both": "auto", "dark": "dark", "light": "light"}[cfg["theme"]],
+        "lang": lang, "dir": strings["format"]["dir"], "theme_default": {"both": "auto", "dark": "dark", "light": "light"}[cfg["theme"]],
         "label": ds["period"]["label"],
         "period_text": f'{fmt.date(ds["period"]["start"])} – {fmt.date(ds["period"]["end"])}',
         "yoy_title": strings["yoy_title"].replace("{prev}", y["previous_label"]) if y else "",

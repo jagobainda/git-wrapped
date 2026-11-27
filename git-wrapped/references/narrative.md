@@ -37,7 +37,7 @@ Lo escribe el agente después de leer `dataset.json`, y lo consumen las plantill
 | `int`, `num1`, `pct` | `1.234`, `5,2`, `5,2 %` | |
 | `signed`, `signed_pct` | `+11`, `−3,5 %` | |
 | `date`, `date_short` | `3 de marzo`, `3 mar` | `March 3`, `Mar 3` |
-| `month` (`AAAA-MM`), `weekday` (0–6), `hour` (0–23), `hours` | `marzo`, `martes`, `10:00`, `5,2 h` | |
+| `month` (`AAAA-MM`), `weekday` (0–6), `hour` (0–23), `hours` | `marzo`, `martes`, `10:00`, `5,2 h` | `March`, `Tuesday`, `10 AM`, `5.2 h` |
 | `raw` | valor tal cual | |
 
 Los nombres de repo se escriben **siempre** con placeholder (`{repos.top[0].name}`), nunca a mano: así las tarjetas los anonimizan cuando hace falta.

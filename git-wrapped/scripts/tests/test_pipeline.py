@@ -398,6 +398,8 @@ class Pipeline(unittest.TestCase):
         md = (outdir / "report.md").read_text(encoding="utf-8")
         self.assertIn("Contribution calendar", md)
         self.assertIn("**6,560**", md)
+        self.assertLess(md.index("| Sunday |"), md.index("| Monday |"))        # US week starts on Sunday
+        self.assertIn('"12a", "1a"', md)                                         # 12-hour clock on the axis
         png = outdir / "card-horizontal-dark.png"
         if not extra:
             self.assertEqual(render.png_size(png), (1200, 630))
@@ -407,7 +409,7 @@ class Pipeline(unittest.TestCase):
         cdir = self.tmp / "custom-lang"
         cdir.mkdir(exist_ok=True)
         cfg = json.loads(self.cfg2026.read_text(encoding="utf-8"))
-        cfg.update(lang="fr", theme="light", outputs=["report-md"])
+        cfg.update(lang="fr", theme="light", outputs=["report-md", "report-html"])
         cpath = cdir / "wrapped.config.json"
         cpath.write_text(json.dumps(cfg), encoding="utf-8")
         n = self._narrative()
@@ -420,7 +422,8 @@ class Pipeline(unittest.TestCase):
 
         fr = json.loads((C.TEMPLATES_DIR / "i18n.json").read_text(encoding="utf-8"))["en"]
         fr["format"] = {"thousands": " ", "decimal": ",", "percent": "{n} %",
-                        "date": "{d} {month}", "date_short": "{d} {mon}"}
+                        "date": "{d} {month}", "date_short": "{d} {mon}",
+                        "week_start": "monday", "clock": "13h", "dir": "ltr"}
         fr["contributions"] = "Calendrier des contributions"
         fr["yoy_title"] = "Comparé à l'année"                                  # drops {prev}
         (cdir / "i18n.fr.json").write_text(json.dumps(fr), encoding="utf-8")
@@ -429,10 +432,21 @@ class Pipeline(unittest.TestCase):
 
         fr["yoy_title"] = "Comparé à {prev}"
         (cdir / "i18n.fr.json").write_text(json.dumps(fr), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"format.clock: must be 24h or 12h"):
+            render.load_strings("fr", cdir)
+
+        fr["format"]["clock"] = "24h"
+        (cdir / "i18n.fr.json").write_text(json.dumps(fr), encoding="utf-8")
         self._render(*args, cfg=cpath)
         md = (cdir / "out" / "report.md").read_text(encoding="utf-8")
         self.assertIn("Calendrier des contributions", md)
         self.assertIn("**6 560**", md)
+        self.assertIn('<html lang="fr" dir="ltr"', (cdir / "out" / "report.html").read_text(encoding="utf-8"))
+
+        fr["format"]["dir"] = "rtl"                                            # what an Arabic or Hebrew file sets
+        (cdir / "i18n.fr.json").write_text(json.dumps(fr), encoding="utf-8")
+        self._render(*args, cfg=cpath)
+        self.assertIn('dir="rtl"', (cdir / "out" / "report.html").read_text(encoding="utf-8"))
 
 
 class Remote(unittest.TestCase):
@@ -542,6 +556,35 @@ class Remote(unittest.TestCase):
             self.assertEqual(enrich.fetch_avatar(None, None, tmp, tmp, []), {})
         finally:
             remove_tree(tmp)
+
+    def test_gitlab_enrichment(self):
+        """Merge requests, reviews and issues from `glab api` (fake glab), counted within the period."""
+        import build_dataset
+        import enrich
+        mr = lambda created, merged: {"created_at": created, "merged_at": merged, "state": "merged" if merged else "opened"}
+        pages = {"merge_requests?scope=created_by_me":                     # --paginate concatenates JSON arrays
+                     json.dumps([mr("2026-03-01T10:00:00Z", "2026-03-01T14:00:00Z")]) + json.dumps([mr("2026-05-01T10:00:00Z", None)]),
+                 "merge_requests?scope=all": [{"updated_at": "2026-04-02T09:00:00Z"}, {"updated_at": "2027-01-03T09:00:00Z"}],
+                 "issues?": [{"created_at": "2026-06-01T00:00:00Z"}]}
+
+        class Glab(C.Runner):
+            def cli_json(self, program, args, label=""):
+                C.validate_cli_args(program, args)
+                self._record(program, args, 0, 0, label)
+                if args[1] == "user":
+                    return 0, {"username": "ana"}, ""
+                return 0, next(v for k, v in pages.items() if args[1].startswith(k)), ""
+
+        period = {"start": "2026-01-01", "end": "2026-12-31"}
+        runner = Glab()
+        raw = enrich.gitlab(runner, period, [])
+        self.assertTrue(all(r["argv"][-1] == "--paginate" for r in runner.audit[1:]))
+        self.assertIn("reviewer_username=ana", runner.audit[2]["argv"][1])
+        row = build_dataset._enrichment({"gitlab": raw}, period)["gitlab"]
+        self.assertEqual({k: row[k] for k in ("prs_opened", "prs_merged", "reviews", "issues_opened", "median_hours_to_merge")},
+                         {"prs_opened": 2, "prs_merged": 1, "reviews": 1, "issues_opened": 1, "median_hours_to_merge": 4.0})
+        self.assertEqual(enrich.gitlab(type("NoAuth", (Glab,), {"cli_json": lambda *a, **k: (1, None, "")})(), period, []),
+                         {"available": False, "reason": "glab not authenticated"})
 
 
 class Whitelist(unittest.TestCase):

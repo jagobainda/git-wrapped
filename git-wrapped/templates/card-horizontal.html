@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="{{meta.lang}}" data-theme="{{meta.theme}}">
+<html lang="{{meta.lang}}" dir="{{meta.dir}}" data-theme="{{meta.theme}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=1200, height=630">
@@ -64,7 +64,7 @@ html, body { width: 1200px; height: 630px; overflow: hidden; }
   </section>
   <footer class="foot">
     <div>{{{frag.langbar:k=5}}}{{{frag.lang_legend:k=5}}}</div>
-    <div class="sig">{{t.generated_by}}<br>+{{d.totals.lines_added}} / &minus;{{d.totals.lines_deleted}} {{t.lines}} · <b>{{d.totals.repos_active}}</b> {{t.repos_active}}</div>
+    <div class="sig">{{t.generated_by}}<br><span dir="ltr">+{{d.totals.lines_added}} / &minus;{{d.totals.lines_deleted}}</span> {{t.lines}} · <b>{{d.totals.repos_active}}</b> {{t.repos_active}}</div>
   </footer>
 </main>
 <script>

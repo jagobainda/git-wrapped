@@ -44,10 +44,10 @@ Pasa a `identity.names` solo los nombres que el usuario confirme. Un nombre com�
 
 - Las mismas claves y las listas con la misma longitud (`weekday_short`, `weekday_names`, `month_short`, `month_names`).
 - Los huecos `{prev}`, `{n}` y `{patterns}` se quedan tal cual.
-- `format` sigue las convenciones del idioma: `thousands` y `decimal` son los separadores; `percent` lleva `{n}`; `date` lleva `{d}` y `{month}`; `date_short` lleva `{d}` y `{mon}`. En francés, por ejemplo: `" "`, `","`, `"{n} %"`, `"{d} {month}"`, `"{d} {mon}"`.
+- `format` sigue las convenciones del idioma: `thousands` y `decimal` son los separadores; `percent` lleva `{n}`; `date` lleva `{d}` y `{month}`; `date_short` lleva `{d}` y `{mon}`; `week_start` es `monday` o `sunday` (primer día de la semana en calendarios y gráficas); `clock` es `24h` o `12h` (`10:00` o `10 AM`); `dir` es `ltr` o `rtl` (`rtl` para árabe, hebreo, persa o urdu: el texto va de derecha a izquierda y las gráficas siguen de izquierda a derecha). En francés, por ejemplo: `" "`, `","`, `"{n} %"`, `"{d} {month}"`, `"{d} {mon}"`, `"monday"`, `"24h"`, `"ltr"`.
 - Si ya existe de otro año, reutilízalo.
 
-`render.py` rechaza la traducción si le falta o le sobra alguna clave, si una lista tiene otra longitud o si se ha perdido algún hueco. La narrativa se escribe en ese mismo idioma.
+`render.py` rechaza la traducción si le falta o le sobra alguna clave, si una lista tiene otra longitud, si se ha perdido algún hueco o si `week_start`, `clock` o `dir` tienen otro valor. La narrativa se escribe en ese mismo idioma.
 
 ## Esquema
 
