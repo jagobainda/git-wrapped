@@ -402,6 +402,38 @@ class Pipeline(unittest.TestCase):
         if not extra:
             self.assertEqual(render.png_size(png), (1200, 630))
 
+    def test_render_custom_language(self):
+        import render
+        cdir = self.tmp / "custom-lang"
+        cdir.mkdir(exist_ok=True)
+        cfg = json.loads(self.cfg2026.read_text(encoding="utf-8"))
+        cfg.update(lang="fr", theme="light", outputs=["report-md"])
+        cpath = cdir / "wrapped.config.json"
+        cpath.write_text(json.dumps(cfg), encoding="utf-8")
+        n = self._narrative()
+        n["lang"] = "fr"
+        npath = cdir / "narrative.json"
+        npath.write_text(json.dumps(n), encoding="utf-8")
+        args = ("--dataset", self.out / "dataset.json", "--narrative", npath, "--out", cdir / "out", "--no-png")
+        with self.assertRaises(ValueError):
+            render.load_strings("fr", cdir)                                    # no translation yet
+
+        fr = json.loads((C.TEMPLATES_DIR / "i18n.json").read_text(encoding="utf-8"))["en"]
+        fr["format"] = {"thousands": " ", "decimal": ",", "percent": "{n} %",
+                        "date": "{d} {month}", "date_short": "{d} {mon}"}
+        fr["contributions"] = "Calendrier des contributions"
+        fr["yoy_title"] = "Comparé à l'année"                                  # drops {prev}
+        (cdir / "i18n.fr.json").write_text(json.dumps(fr), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"yoy_title: must keep \{prev\}"):
+            render.load_strings("fr", cdir)
+
+        fr["yoy_title"] = "Comparé à {prev}"
+        (cdir / "i18n.fr.json").write_text(json.dumps(fr), encoding="utf-8")
+        self._render(*args, cfg=cpath)
+        md = (cdir / "out" / "report.md").read_text(encoding="utf-8")
+        self.assertIn("Calendrier des contributions", md)
+        self.assertIn("**6 560**", md)
+
 
 class Remote(unittest.TestCase):
     """GitHub commits missing locally are written as synthetic raw logs (no network: fake gh)."""

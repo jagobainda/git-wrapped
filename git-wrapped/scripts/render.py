@@ -41,21 +41,20 @@ NARRATIVE_SECTIONS = ("calendar", "time", "repos", "languages", "highlights", "m
 # ============================================================================ formatting
 
 class Fmt:
-    def __init__(self, lang: str, strings: dict):
-        self.lang, self.s = lang, strings
+    def __init__(self, strings: dict):
+        self.s, self.f = strings, strings["format"]
+        self.seps = str.maketrans({",": self.f["thousands"], ".": self.f["decimal"]})
 
     def int(self, v) -> str:
-        s = f"{int(round(v)):,}"
-        return s.replace(",", ".") if self.lang == "es" else s
+        return f"{int(round(v)):,}".translate(self.seps)
 
     def num1(self, v) -> str:
         if float(v).is_integer():
             return self.int(v)
-        s = f"{v:,.1f}"
-        return s.replace(",", "X").replace(".", ",").replace("X", ".") if self.lang == "es" else s
+        return f"{v:,.1f}".translate(self.seps)
 
     def pct(self, v) -> str:
-        return f"{self.num1(v)}\u00a0%" if self.lang == "es" else f"{self.num1(v)}%"
+        return self.f["percent"].replace("{n}", self.num1(v))
 
     def signed(self, v) -> str:
         return ("+" if v > 0 else "\u2212" if v < 0 else "\u00b1") + self.num1(abs(v))
@@ -64,12 +63,12 @@ class Fmt:
         return ("+" if v > 0 else "\u2212" if v < 0 else "\u00b1") + self.pct(abs(v))
 
     def date(self, iso) -> str:
-        y, m, d = int(iso[:4]), int(iso[5:7]), int(iso[8:10])
-        return f"{d} de {self.s['month_names'][m-1]}" if self.lang == "es" else f"{self.s['month_names'][m-1]} {d}"
+        m, d = int(iso[5:7]), int(iso[8:10])
+        return self.f["date"].replace("{d}", str(d)).replace("{month}", self.s["month_names"][m - 1])
 
     def date_short(self, iso) -> str:
         m, d = int(iso[5:7]), int(iso[8:10])
-        return f"{d} {self.s['month_short'][m-1]}" if self.lang == "es" else f"{self.s['month_short'][m-1]} {d}"
+        return self.f["date_short"].replace("{d}", str(d)).replace("{mon}", self.s["month_short"][m - 1])
 
     def month(self, ym) -> str:
         return self.s["month_names"][int(ym[5:7]) - 1]
@@ -107,6 +106,46 @@ class Fmt:
         if fn is None or fmt in ("apply", "auto"):
             raise ValueError(f"unknown format '{fmt}'")
         return fn(v)
+
+
+SLOT = re.compile(r"\{\w+\}")
+
+
+def _strings_diff(ref, got, path="") -> list[str]:
+    """Differences between a translation and the English strings: keys, list lengths and {slots}."""
+    if isinstance(ref, dict):
+        if not isinstance(got, dict):
+            return [f"{path or 'root'}: expected an object"]
+        out = [f"{path}{k}: missing" for k in ref if k not in got]
+        out += [f"{path}{k}: unknown key" for k in got if k not in ref]
+        for k in ref.keys() & got.keys():
+            out += _strings_diff(ref[k], got[k], f"{path}{k}.")
+        return out
+    where = path.rstrip(".")
+    if isinstance(ref, list):
+        if not isinstance(got, list) or len(got) != len(ref):
+            return [f"{where}: expected a list of {len(ref)}"]
+        return [e for i, (r, g) in enumerate(zip(ref, got)) for e in _strings_diff(r, g, f"{path}{i}.")]
+    if not isinstance(got, str):
+        return [f"{where}: expected a string"]
+    if sorted(SLOT.findall(ref)) != sorted(SLOT.findall(got)):
+        return [f"{where}: must keep {' '.join(SLOT.findall(ref)) or 'no {slots}'}"]
+    return []
+
+
+def load_strings(lang: str, config_dir: Path) -> dict:
+    """Built-in strings for es/en; any other language comes from i18n.<lang>.json next to the config."""
+    builtin = C.read_json(T / "i18n.json")
+    if lang in builtin:
+        return builtin[lang]
+    path = config_dir / f"i18n.{lang}.json"
+    if not path.exists():
+        raise ValueError(f"no strings for lang '{lang}': translate templates/i18n.json[\"en\"] into {path}")
+    strings = C.read_json(path)
+    problems = _strings_diff(builtin["en"], strings)
+    if problems:
+        raise ValueError(f"{path.name}: " + "; ".join(problems))
+    return strings
 
 
 # ============================================================================ narrative
@@ -1130,8 +1169,11 @@ def main():
     ds_bytes = ds_path.read_bytes()
     ds = json.loads(ds_bytes)
     lang = cfg["lang"]
-    strings = C.read_json(T / "i18n.json")[lang]
-    fmt = Fmt(lang, strings)
+    try:
+        strings = load_strings(lang, Path(a.config).resolve().parent)
+    except ValueError as e:
+        sys.exit(f"error: {e}")
+    fmt = Fmt(strings)
     if a.skeleton:
         print(json.dumps(skeleton(ds, lang, ds_bytes), ensure_ascii=False, indent=2))
         return

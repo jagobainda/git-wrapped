@@ -7,7 +7,7 @@ Lo escribe el agente después de leer `dataset.json`, y lo consumen las plantill
 ```jsonc
 {
   "schema_version": "1.0.0",
-  "lang": "es",                                    // igual que la config
+  "lang": "es",                                    // igual que la config; todo el texto va en ese idioma
   "dataset_sha256": "…",                           // opcional: render avisa si el dataset cambió después
   "title":   {"text": "…", "refs": ["…"]},         // h1 del informe, ≤ 60 caracteres ya renderizado
   "tagline": {"text": "…", "refs": ["…"]},         // tarjetas sin contribuciones de GitHub (con ellas no se muestra), ≤ 110 caracteres (2 líneas)
@@ -56,4 +56,4 @@ Iconos disponibles (`icon`): commit, flame, calendar, clock, moon, sun, repo, co
 
 ## Tono
 
-Cercano, con humor amable y sin burla. Frases cortas y comparaciones concretas sacadas de los propios datos (por ejemplo, "más commits en marzo que en todo el segundo semestre", solo si los meses lo confirman). No inventes contexto: ni equipos, ni motivos, ni empresas. Tutea en español y usa "you" en inglés. Emojis no: los iconos ya los ponen las plantillas.
+Cercano, con humor amable y sin burla. Frases cortas y comparaciones concretas sacadas de los propios datos (por ejemplo, "más commits en marzo que en todo el segundo semestre", solo si los meses lo confirman). No inventes contexto: ni equipos, ni motivos, ni empresas. Tutea en español, usa "you" en inglés y, en otros idiomas, el trato informal habitual entre desarrolladores. Emojis no: los iconos ya los ponen las plantillas.

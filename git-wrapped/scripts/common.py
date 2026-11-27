@@ -292,8 +292,8 @@ def load_config(path: str | Path) -> dict:
     cfg["exclude"]["paths"] = list(cfg["exclude"]["paths"]) + list(cfg["exclude"].get("extra_paths") or [])
     if cfg["theme"] not in ("dark", "light", "both"):
         raise ValueError("theme must be dark, light or both")
-    if cfg["lang"] not in ("es", "en"):
-        raise ValueError("lang must be es or en")
+    if not isinstance(cfg["lang"], str) or not re.fullmatch(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})*", cfg["lang"]):
+        raise ValueError("lang must be a language code such as es, en, fr or pt-BR")
     return cfg
 
 

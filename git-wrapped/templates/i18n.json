@@ -1,5 +1,6 @@
 {
   "es": {
+    "format": {"thousands": ".", "decimal": ",", "percent": "{n} %", "date": "{d} de {month}", "date_short": "{d} {mon}"},
     "wrapped": "Wrapped", "year_in_code": "Tu año en código", "commits": "commits", "commit": "commit",
     "merges": "merges", "lines_added": "líneas añadidas", "lines_deleted": "líneas borradas", "lines": "líneas",
     "net": "neto", "files_touched": "ficheros tocados", "repos_active": "repos activos", "active_days": "días activos",
@@ -49,6 +50,7 @@
       "reviews": "Reviews"}
   },
   "en": {
+    "format": {"thousands": ",", "decimal": ".", "percent": "{n}%", "date": "{month} {d}", "date_short": "{mon} {d}"},
     "wrapped": "Wrapped", "year_in_code": "Your year in code", "commits": "commits", "commit": "commit",
     "merges": "merges", "lines_added": "lines added", "lines_deleted": "lines deleted", "lines": "lines",
     "net": "net", "files_touched": "files touched", "repos_active": "active repos", "active_days": "active days",

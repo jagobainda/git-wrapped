@@ -11,7 +11,9 @@
 | Periodo | Año actual (recomendado) · Año anterior · Rango personalizado (Other: `AAAA-MM-DD..AAAA-MM-DD`) | `period` |
 | Origen de los repos | Todos los discos del ordenador (puede llevar un buen rato) · Una carpeta concreta (pega la ruta en Other; admite varias separadas por `;`) | `sources.all_disks`, `sources.scan` |
 | Salidas (multiselección) | Tarjeta vertical · Tarjeta horizontal · Informe HTML · Informe Markdown (la cuadrada se añade si se elige alguna tarjeta, salvo que diga lo contrario) | `outputs` |
-| Tema e idioma | Oscuro y claro, español (recomendado) · Solo oscuro, español · Oscuro y claro, inglés · Solo claro, inglés | `theme`, `lang` |
+| Idioma | El idioma en que te escribe el usuario, con su nombre en ese idioma (recomendado) · Inglés · Otro idioma (escríbelo en Other) | `lang` |
+
+Si el usuario ya escribe en inglés, la pregunta de idioma tiene solo dos opciones: inglés (recomendado) y "Otro idioma". Si elige "Otro idioma" sin escribirlo, pídeselo en texto. Guarda en `lang` el código del idioma (`es`, `en`, `fr`, `pt-BR`…) y, si no es `es` ni `en`, prepara la traducción antes de renderizar (ver [Otros idiomas](#otros-idiomas)).
 
 Si elige "Una carpeta concreta" sin escribir la ruta, pídesela en texto. Ejecuta entonces `collect.py candidates` (con `--all-disks` o con `--scan`) y comprueba que se encontraron repos. Si no hay ninguno, pregunta por otra carpeta o más profundidad (por defecto 3).
 
@@ -30,6 +32,23 @@ Al explicar el enriquecimiento con GitHub, di que además de PRs, reviews e issu
 
 Pasa a `identity.names` solo los nombres que el usuario confirme. Un nombre común casa con commits ajenos, así que es mejor usar emails.
 
+**Ronda 3**
+
+| Pregunta | Opciones | Campo |
+|---|---|---|
+| Tema | Oscuro y claro (recomendado) · Solo oscuro · Solo claro | `theme` |
+
+## Otros idiomas
+
+`templates/i18n.json` trae los textos fijos de las plantillas en `es` y `en`. Para cualquier otro `lang`, `render.py` lee `i18n.<lang>.json` junto a `wrapped.config.json` (por ejemplo `i18n.fr.json`). Si no existe, escríbelo tú antes del paso de validación traduciendo `templates/i18n.json["en"]`:
+
+- Las mismas claves y las listas con la misma longitud (`weekday_short`, `weekday_names`, `month_short`, `month_names`).
+- Los huecos `{prev}`, `{n}` y `{patterns}` se quedan tal cual.
+- `format` sigue las convenciones del idioma: `thousands` y `decimal` son los separadores; `percent` lleva `{n}`; `date` lleva `{d}` y `{month}`; `date_short` lleva `{d}` y `{mon}`. En francés, por ejemplo: `" "`, `","`, `"{n} %"`, `"{d} {month}"`, `"{d} {mon}"`.
+- Si ya existe de otro año, reutilízalo.
+
+`render.py` rechaza la traducción si le falta o le sobra alguna clave, si una lista tiene otra longitud o si se ha perdido algún hueco. La narrativa se escribe en ese mismo idioma.
+
 ## Esquema
 
 ```jsonc
@@ -43,7 +62,7 @@ Pasa a `identity.names` solo los nombres que el usuario confirme. Un nombre com�
              "remote_commits": true},  // GitHub: añade los commits atribuidos en repos que faltan en local
   "outputs": ["card-vertical", "card-horizontal", "card-square", "report-html", "report-md"],
   "theme": "both",            // dark | light | both
-  "lang": "es",               // es | en
+  "lang": "es",               // es | en | cualquier otro código con su i18n.<lang>.json
   "privacy": {
     "anonymize_private": true,     // los repos no públicos solo cuentan en los totales; nada propio de ellos sale
     "public_repos": []             // "owner/name" o nombre: se tratan como públicos sin necesidad de API

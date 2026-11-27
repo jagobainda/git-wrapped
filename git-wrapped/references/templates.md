@@ -4,7 +4,7 @@ Las plantillas de `templates/` se diseñan una vez y `render.py` solo sustituye 
 
 | Token | Resultado | Escapado |
 |---|---|---|
-| `{{t.clave}}` | texto de interfaz de `templates/i18n.json[lang]` | sí |
+| `{{t.clave}}` | texto de interfaz de `templates/i18n.json[lang]` (o de `i18n.<lang>.json` junto a la config para otros idiomas; `format` no se usa en plantillas, solo para formatear cifras y fechas) | sí |
 | `{{d.ruta}}` / `{{d.ruta\|formato}}` | valor del dataset formateado (formatos en `narrative.md`); `null` → `—` | sí |
 | `{{n.title}}`, `{{n.tagline}}`, `{{n.intro}}`, `{{n.sections.<s>.headline/text}}` | texto de la narrativa con sus placeholders resueltos; vacío si falta la sección | sí |
 | `{{meta.clave}}` | valores de presentación ya formateados (`hide.ai` también vale `"hidden"` si `show_ai` es `false`): `theme`, `lang`, `label`, `period_text`, `busiest_day`, `busiest_month`, `peak_hour`, `peak_weekday`, `top_repo`, `top_language`, `yoy_title`, `method_text`, `hide.{yoy,enrichment,ai,collab,contrib,commits_only}` (`"hidden"` o `""`; `contrib` se muestra con contribuciones de GitHub y `commits_only` sin ellas) | sí |
