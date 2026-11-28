@@ -1,0 +1,9 @@
+{
+  "name": "git-wrapped",
+  "version": "1.0.0",
+  "description": "Your year in code: a GitHub-styled Wrapped built from your local Git repos, with shareable PNG cards, an HTML report and a Markdown summary.",
+  "author": { "name": "jagobainda", "url": "https://github.com/jagobainda" },
+  "homepage": "https://git-wrapped.jagoba.dev",
+  "repository": "https://github.com/jagobainda/git-wrapped",
+  "keywords": ["git", "github", "wrapped", "year-in-review", "stats", "skill"]
+}

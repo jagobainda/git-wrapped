@@ -1,0 +1,14 @@
+{
+  "name": "jagobainda",
+  "owner": {
+    "name": "jagobainda"
+  },
+  "description": "Your year in code: a GitHub-styled Wrapped built from your local Git repos, with shareable PNG cards, an HTML report and a Markdown summary.",
+  "plugins": [
+    {
+      "name": "git-wrapped",
+      "source": "./",
+      "description": "Your year in code: a GitHub-styled Wrapped built from your local Git repos, with shareable PNG cards, an HTML report and a Markdown summary."
+    }
+  ]
+}
