@@ -1,89 +1,89 @@
-# Configuración interactiva y `wrapped.config.json`
+# Interactive configuration and `wrapped.config.json`
 
-## Preguntas (AskUserQuestion)
+## Questions (AskUserQuestion)
 
-`AskUserQuestion` admite hasta 4 preguntas por llamada y de 2 a 4 opciones por pregunta; el usuario siempre puede responder "Other" con texto libre. Pon la opción recomendada en primer lugar.
+`AskUserQuestion` accepts up to 4 questions per call and 2 to 4 options per question; the user can always answer "Other" with free text. Put the recommended option first.
 
-**Ronda 1**
+**Round 1**
 
-| Pregunta | Opciones | Campo |
+| Question | Options | Field |
 |---|---|---|
-| Periodo | Año actual (recomendado) · Año anterior · Rango personalizado (Other: `AAAA-MM-DD..AAAA-MM-DD`) | `period` |
-| Origen de los repos | Todos los discos del ordenador (puede llevar un buen rato) · Una carpeta concreta (pega la ruta en Other; admite varias separadas por `;`) | `sources.all_disks`, `sources.scan` |
-| Salidas (multiselección) | Tarjeta vertical · Tarjeta horizontal · Informe HTML · Informe Markdown (la cuadrada se añade si se elige alguna tarjeta, salvo que diga lo contrario) | `outputs` |
-| Idioma | El idioma en que te escribe el usuario, con su nombre en ese idioma (recomendado) · Inglés · Otro idioma (escríbelo en Other) | `lang` |
+| Period | Current year (recommended) · Previous year · Custom range (Other: `YYYY-MM-DD..YYYY-MM-DD`) | `period` |
+| Repo source | All disks on the computer (may take a while) · A specific folder (paste the path in Other; supports multiple separated by `;`) | `sources.all_disks`, `sources.scan` |
+| Outputs (multi-select) | Vertical card · Horizontal card · HTML report · Markdown report (the square card is added if any card is chosen, unless they say otherwise) | `outputs` |
+| Language | The language the user writes to you in, named in that language (recommended) · English · Another language (type it in Other) | `lang` |
 
-Si el usuario ya escribe en inglés, la pregunta de idioma tiene solo dos opciones: inglés (recomendado) y "Otro idioma". Si elige "Otro idioma" sin escribirlo, pídeselo en texto. Guarda en `lang` el código del idioma (`es`, `en`, `fr`, `pt-BR`…) y, si no es `es` ni `en`, prepara la traducción antes de renderizar (ver [Otros idiomas](#otros-idiomas)).
+If the user already writes in English, the language question has only two options: English (recommended) and "Another language". If they choose "Another language" without typing it, ask for it in text. Store the language code in `lang` (`es`, `en`, `fr`, `pt-BR`…) and, if it is neither `es` nor `en`, prepare the translation before rendering (see [Other languages](#other-languages)).
 
-Si elige "Una carpeta concreta" sin escribir la ruta, pídesela en texto. Ejecuta entonces `collect.py candidates` (con `--all-disks` o con `--scan`) y comprueba que se encontraron repos. Si no hay ninguno, pregunta por otra carpeta o más profundidad (por defecto 3).
+If they choose "A specific folder" without typing the path, ask for it in text. Then run `python <skill>/scripts/collect.py candidates` (with `--all-disks` or `--scan`) and check that repos were found. If none are found, ask for another folder or greater depth (default 3).
 
-Todos los discos: recorre los discos locales (fijos y extraíbles; en Windows no entra en unidades de red), sin límite de profundidad. Se salta las carpetas del sistema (`Windows`, `Program Files`, `/usr`, `/System`…), las de dependencias y cachés (`node_modules`, `AppData`, `.cargo`, `scoop`…) y, una vez encontrado un repo, no busca otros dentro de él. Medido en un portátil con SSD: 5,6 s y 66 repos, frente a 47 solo en `~/Documents`. En discos grandes o lentos puede tardar varios minutos.
+All disks: traverses local disks (fixed and removable; on Windows it does not enter network drives), with no depth limit. It skips system folders (`Windows`, `Program Files`, `/usr`, `/System`…), dependency and cache folders (`node_modules`, `AppData`, `.cargo`, `scoop`…), and once a repo is found, it does not search inside it for others. Measured on an SSD laptop: 5.6 s and 66 repos, compared to 47 in `~/Documents` alone. On large or slow disks it can take several minutes.
 
-**Ronda 2**
+**Round 2**
 
-| Pregunta | Opciones | Campo |
+| Question | Options | Field |
 |---|---|---|
-| ¿Cuáles de estas identidades eres tú? (multiselección) | Hasta 4 candidatos de `identity_candidates`, empezando por el de `git config user.email` · Other: más emails o nombres separados por comas | `identity.emails`, `identity.names` |
-| Enriquecimiento con la plataforma | Sí, con `gh`/`glab`/`az` (recomendado si `cli.<plataforma>.authenticated`) · No | `enrich.enabled`, `enrich.platforms` |
-| Privacidad y exclusiones | Ocultar repos privados (solo suman en los totales) y exclusiones por defecto (recomendado) · Mostrar también los privados y exclusiones por defecto · Other: repos, rutas o patrones que excluir | `privacy.anonymize_private`, `exclude.*` |
-| ¿Mostrar la sección de código asistido por IA? | No · Sí (en este orden y sin marcar ninguna como recomendada) | `show_ai` |
+| Which of these identities are you? (multi-select) | Up to 4 candidates from `identity_candidates`, starting with `git config user.email` · Other: more emails or names separated by commas | `identity.emails`, `identity.names` |
+| Platform enrichment | Yes, with `gh`/`glab`/`az` (recommended if `cli.<platform>.authenticated`) · No | `enrich.enabled`, `enrich.platforms` |
+| Privacy and exclusions | Hide private repos (they only count toward totals) and default exclusions (recommended) · Also show private repos and default exclusions · Other: repos, paths, or patterns to exclude | `privacy.anonymize_private`, `exclude.*` |
+| Show the AI-assisted code section? | No · Yes (in this order and without marking either as recommended) | `show_ai` |
 
-Al explicar el enriquecimiento con GitHub, di que además de PRs, reviews e issues trae los commits que GitHub te atribuye en repos que no tienes clonados o actualizados (solo la rama por defecto, que es lo que cuenta GitHub), tu foto de perfil y el total de contribuciones del perfil. Las exclusiones por defecto son lockfiles, dependencias, build, minificados y binarios.
+When explaining GitHub enrichment, mention that in addition to PRs, reviews, and issues, it fetches commits GitHub attributes to you in repos you do not have cloned or up to date (default branch only, which is what GitHub counts), your profile photo, and your profile's total contributions. The default exclusions are lockfiles, dependencies, build output, minified files, and binaries.
 
-Pasa a `identity.names` solo los nombres que el usuario confirme. Un nombre común casa con commits ajenos, así que es mejor usar emails.
+Pass to `identity.names` only names that the user confirms. A common name can match other people's commits, so emails are better.
 
-**Ronda 3**
+**Round 3**
 
-| Pregunta | Opciones | Campo |
+| Question | Options | Field |
 |---|---|---|
-| Tema | Oscuro y claro (recomendado) · Solo oscuro · Solo claro | `theme` |
+| Theme | Dark and light (recommended) · Dark only · Light only | `theme` |
 
-## Otros idiomas
+## Other languages
 
-`templates/i18n.json` trae los textos fijos de las plantillas en `es` y `en`. Para cualquier otro `lang`, `render.py` lee `i18n.<lang>.json` junto a `wrapped.config.json` (por ejemplo `i18n.fr.json`). Si no existe, escríbelo tú antes del paso de validación traduciendo `templates/i18n.json["en"]`:
+`<skill>/templates/i18n.json` includes the fixed template texts in `es` and `en`. For any other `lang`, `render.py` reads `i18n.<lang>.json` next to `wrapped.config.json` (for example `i18n.fr.json`). If it does not exist, write it yourself before the validation step by translating `<skill>/templates/i18n.json["en"]`:
 
-- Las mismas claves y las listas con la misma longitud (`weekday_short`, `weekday_names`, `month_short`, `month_names`).
-- Los huecos `{prev}`, `{n}` y `{patterns}` se quedan tal cual.
-- `format` sigue las convenciones del idioma: `thousands` y `decimal` son los separadores; `percent` lleva `{n}`; `date` lleva `{d}` y `{month}`; `date_short` lleva `{d}` y `{mon}`; `week_start` es `monday` o `sunday` (primer día de la semana en calendarios y gráficas); `clock` es `24h` o `12h` (`10:00` o `10 AM`); `dir` es `ltr` o `rtl` (`rtl` para árabe, hebreo, persa o urdu: el texto va de derecha a izquierda y las gráficas siguen de izquierda a derecha). En francés, por ejemplo: `" "`, `","`, `"{n} %"`, `"{d} {month}"`, `"{d} {mon}"`, `"monday"`, `"24h"`, `"ltr"`.
-- Si ya existe de otro año, reutilízalo.
+- The same keys and lists of the same length (`weekday_short`, `weekday_names`, `month_short`, `month_names`).
+- The placeholders `{prev}`, `{n}`, and `{patterns}` stay as-is.
+- `format` follows the language's conventions: `thousands` and `decimal` are the separators; `percent` contains `{n}`; `date` contains `{d}` and `{month}`; `date_short` contains `{d}` and `{mon}`; `week_start` is `monday` or `sunday` (first day of the week in calendars and charts); `clock` is `24h` or `12h` (`10:00` or `10 AM`); `dir` is `ltr` or `rtl` (`rtl` for Arabic, Hebrew, Persian, or Urdu: text runs right to left and charts remain left to right). In French, for example: `" "`, `","`, `"{n} %"`, `"{d} {month}"`, `"{d} {mon}"`, `"monday"`, `"24h"`, `"ltr"`.
+- If it already exists from another year, reuse it.
 
-`render.py` rechaza la traducción si le falta o le sobra alguna clave, si una lista tiene otra longitud, si se ha perdido algún hueco o si `week_start`, `clock` o `dir` tienen otro valor. La narrativa se escribe en ese mismo idioma.
+`render.py` rejects the translation if any key is missing or extra, if any list has a different length, if any placeholder was lost, or if `week_start`, `clock`, or `dir` has another value. The narrative is written in that same language.
 
-## Esquema
+## Schema
 
 ```jsonc
 {
   "config_version": 1,
-  "period": {"start": "2026-01-01", "end": "2026-12-31", "label": "2026"},  // label = nombre de la carpeta de salida
+  "period": {"start": "2026-01-01", "end": "2026-12-31", "label": "2026"},  // label = output folder name
   "identity": {"emails": ["yo@example.com", "123+yo@users.noreply.github.com"], "names": []},
-  "sources": {"all_disks": false,   // true = todos los discos locales (ignora depth; se suma a scan/repos)
+  "sources": {"all_disks": false,   // true = all local disks (ignores depth; combined with scan/repos)
               "scan": ["C:/Users/yo/Documents/Proyectos"], "depth": 3, "repos": []},
   "enrich": {"enabled": false, "platforms": ["github", "gitlab", "azure"],
-             "remote_commits": true},  // GitHub: añade los commits atribuidos en repos que faltan en local
+             "remote_commits": true},  // GitHub: adds attributed commits in repos missing locally
   "outputs": ["card-vertical", "card-horizontal", "card-square", "report-html", "report-md"],
   "theme": "both",            // dark | light | both
-  "lang": "es",               // es | en | cualquier otro código con su i18n.<lang>.json
+  "lang": "es",               // es | en | any other code with its i18n.<lang>.json
   "privacy": {
-    "anonymize_private": true,     // los repos no públicos solo cuentan en los totales; nada propio de ellos sale
-    "public_repos": []             // "owner/name" o nombre: se tratan como públicos sin necesidad de API
+    "anonymize_private": true,     // non-public repos only count in totals; nothing specific to them is emitted
+    "public_repos": []             // "owner/name" or name: treated as public without needing the API
   },
   "exclude": {
-    "repos": [],                    // globs contra nombre, slug, ruta o URL del remoto
-    "paths": null,                  // null = references/exclusions.json; una lista lo sustituye
-    "extra_paths": []               // se añade a los de por defecto
+    "repos": [],                    // globs against name, slug, path, or remote URL
+    "paths": null,                  // null = <skill>/references/exclusions.json; a list replaces it
+    "extra_paths": []               // appended to the defaults
   },
-  "ai_patterns_extra": [],          // misma forma que una herramienta de references/ai-patterns.json
-  "show_ai": false,                 // sección y tile de código asistido por IA (y sus historias)
-  "display_name": null,             // por defecto, el nombre más usado en tus commits
-  "avatar": null,                   // null = foto de GitHub si el enriquecimiento con GitHub está activo;
-                                    // ruta o URL https de una imagen (png/jpg/gif/webp, ≤ 2 MiB); false = iniciales
-  "workers": null,                  // por defecto, min(8, CPUs)
+  "ai_patterns_extra": [],          // same shape as a tool in <skill>/references/ai-patterns.json
+  "show_ai": false,                 // AI-assisted code section and tile (and its stories)
+  "display_name": null,             // default: the most frequently used name in your commits
+  "avatar": null,                   // null = GitHub photo if GitHub enrichment is enabled;
+                                    // path or https URL of an image (png/jpg/gif/webp, ≤ 2 MiB); false = initials
+  "workers": null,                  // default: min(8, CPUs)
   "output_dir": "out"
 }
 ```
 
-Los emails que GitHub vincula a tu cuenta (los alias `noreply` y los autores de los commits que te atribuye) se añaden a la identidad automáticamente y se listan en `raw/manifest.json` (`identity_extra_emails`).
+Emails that GitHub links to your account (`noreply` aliases and authors of commits it attributes to you) are added to your identity automatically and listed in `raw/manifest.json` (`identity_extra_emails`).
 
-Visibilidad de cada repo: `public` si sale de la API (enriquecimiento) o de `public_repos`; `private` si no tiene remoto; `unknown` en el resto de casos. Para anonimizar, `unknown` se trata como privado.
+Visibility of each repo: `public` if it comes from the API (enrichment) or `public_repos`; `private` if it has no remote; `unknown` in all other cases. For anonymization, `unknown` is treated as private.
 
-Con `anonymize_private` los repos privados siguen contando en las cifras agregadas (commits, líneas, calendario, horarios, % de fixes o convencionales), pero no aparece nada propio de ellos: ni su nombre, ni sus cifras por repo (en `repos.top` solo hay repos públicos; `repos.private_hidden` dice cuántos se ocultan), ni su código en `languages` (lenguajes y porcentajes salen solo de repos públicos), ni sus commits en `highlights` (primer y último commit, el más grande y la mayor limpieza salen de repos públicos), ni sus palabras en `messages.top_words`, ni sus commits en `messages.shortest/longest`, ni sus ficheros en `files.top`, ni su nombre en `collaboration.shared_repo_people[].repos`.
+With `anonymize_private`, private repos still count in aggregate figures (commits, lines, calendar, hours, % of fixes or conventional commits), but nothing specific to them appears: neither their name, nor their per-repo stats (`repos.top` contains only public repos; `repos.private_hidden` states how many are hidden), nor their code in `languages` (languages and percentages come only from public repos), nor their commits in `highlights` (first and last commit, biggest commit, and biggest cleanup come from public repos), nor their words in `messages.top_words`, nor their commits in `messages.shortest/longest`, nor their files in `files.top`, nor their name in `collaboration.shared_repo_people[].repos`.

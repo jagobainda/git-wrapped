@@ -1,114 +1,114 @@
-# Consultas Git: investigación y decisión (fase 0)
+# Git queries: research and decision (phase 0)
 
-Entorno de medida: Windows 11, Git 2.45.1, Python 3.13, 24 hilos lógicos, SSD.
-Cada cifra es la mediana de 3 ejecuciones con caché caliente. Repos medidos:
+Measurement environment: Windows 11, Git 2.45.1, Python 3.13, 24 logical threads, SSD.
+Each figure is the median of 3 warm-cache runs. Measured repos:
 
-| Repo | Commits | Pack | Perfil |
+| Repo | Commits | Pack | Profile |
 |---|---:|---:|---|
-| `synthetic-20k` (fast-import, 40 autores, usuario ≈ 10 % con 1 identidad, 15 % con 3) | 20 000 | 22 MiB | grande, equipo |
-| `real-L` | 1 857 | 29 MiB | fork de terceros, usuario 0 % |
-| `real-M` | 758 | 17 MiB | equipo, usuario 4 % |
-| `real-S` | 62 | 185 MiB | personal, usuario 98 %, muchos binarios |
-| 55 repos locales del autor | 9 530 (4 899 únicos) | — | mezcla, con clones duplicados |
+| `synthetic-20k` (fast-import, 40 authors, user ≈ 10% with 1 identity, 15% with 3) | 20,000 | 22 MiB | large, team |
+| `real-L` | 1,857 | 29 MiB | third-party fork, user 0% |
+| `real-M` | 758 | 17 MiB | team, user 4% |
+| `real-S` | 62 | 185 MiB | personal, user 98%, many binaries |
+| 55 local repos from the author | 9,530 (4,899 unique) | — | mixed, with duplicate clones |
 
-Los nombres reales se omiten: solo se registraron tiempos y tamaños.
+Real names are omitted: only timings and sizes were recorded.
 
-## 1. Una pasada frente a varias llamadas
+## 1. Single pass vs multiple calls
 
-| Variante (historia completa) | 20k | real-L | real-M | real-S |
+| Variant (full history) | 20k | real-L | real-M | real-S |
 |---|---:|---:|---:|---:|
-| A. Una pasada `log --numstat` con formato `%x1e/%x1f` | 4 376 ms | 2 832 ms | 795 ms | 879 ms |
-| B. Cinco llamadas (`rev-list --count`, `log` meta, `log --numstat`, `shortlog`, `log` trailers) | 4 704 ms | 2 923 ms | 921 ms | 954 ms |
-| I. Solo metadatos (sin numstat) | 217 ms | 36 ms | 37 ms | 20 ms |
-| H. Metadatos de todos + numstat solo de commits del usuario | 859 ms | 59 ms | 151 ms | 904 ms |
+| A. Single pass `log --numstat` with `%x1e/%x1f` format | 4,376 ms | 2,832 ms | 795 ms | 879 ms |
+| B. Five calls (`rev-list --count`, `log` meta, `log --numstat`, `shortlog`, `log` trailers) | 4,704 ms | 2,923 ms | 921 ms | 954 ms |
+| I. Metadata only (no numstat) | 217 ms | 36 ms | 37 ms | 20 ms |
+| H. Metadata for all + numstat only for user commits | 859 ms | 59 ms | 151 ms | 904 ms |
 
-- Una pasada gana a varias llamadas (entre un 3 y un 16 % más rápida), pero la diferencia es pequeña porque **`--numstat` es ~95 % del coste**: hay que leer y comparar blobs.
-- Lo que de verdad cambia el tiempo es **no calcular numstat de commits ajenos**. Las métricas de colaboración (con quién compartes repo) necesitan los metadatos de todos los autores, pero ninguna métrica necesita las líneas de los demás.
+- A single pass beats multiple calls (3% to 16% faster), but the difference is small because **`--numstat` accounts for ~95% of the cost**: blobs have to be read and diffed.
+- What truly changes runtime is **not computing numstat for other people's commits**. Collaboration metrics (who you share repos with) need metadata for all authors, but no metric needs other people's line counts.
 
-### `--author` frente a filtrar en el parser
+### `--author` vs filtering in the parser
 
-| numstat del usuario | 20k (3 identidades, 3 033 commits) | real-M (32) | real-S (61) |
+| user numstat | 20k (3 identities, 3,033 commits) | real-M (32) | real-S (61) |
 |---|---:|---:|---:|
-| `--author=<email>` (repetido por identidad) | 865 ms | 123 ms | 893 ms |
-| `--no-walk=unsorted --stdin` con los hashes elegidos por el parser | 773 ms | 109 ms | 892 ms |
+| `--author=<email>` (repeated per identity) | 865 ms | 123 ms | 893 ms |
+| `--no-walk=unsorted --stdin` with hashes chosen by the parser | 773 ms | 109 ms | 892 ms |
 
-**Decisión: el parser decide la identidad y git recibe los hashes por `--stdin`.** Es igual o más rápido y además:
-- evita las regex de `--author` (escapes, coincidencias parciales de nombre) y la duda de si `--author` respeta `.mailmap` según la versión de git;
-- permite **no pedir dos veces el mismo commit** cuando aparece en varios clones o forks (ver §5);
-- aplica exactamente el mismo filtro de periodo (fecha de autor) que luego usa `build_dataset.py`.
+**Decision: the parser decides identity and git receives hashes via `--stdin`.** It is as fast or faster and also:
+- avoids `--author` regexes (escaping, partial name matches) and uncertainty over whether `--author` respects `.mailmap` across git versions;
+- lets us **avoid requesting the same commit twice** when it appears in multiple clones or forks (see §5);
+- applies the exact same period filter (author date) that `build_dataset.py` uses afterwards.
 
-## 2. Opciones evaluadas
+## 2. Evaluated options
 
-| Opción | Coste medido | Decisión |
+| Option | Measured cost | Decision |
 |---|---|---|
-| `--no-merges` | 0 % (20k: −3 %, real-L: 0 %) | **No se usa.** Los merges salen en la pasada 1 (`%P` con más de un padre) y se cuentan aparte. Sin `-m`/`--cc`, git no genera numstat de merges, así que no duplican líneas. |
-| `--use-mailmap` (`%aN/%aE`) | 0 % (±1 %) | **Se usa.** Unifica identidades sin coste. También se guardan `%an/%ae` crudos para poder casar con cualquiera de los dos. |
-| `--no-renames` frente a `-M` | `-M`: entre 0 y +11 % (real-M 795→883, real-S 879→949) | **`-M` en la pasada 2.** Sin detección, renombrar un fichero de 1 000 líneas cuenta +1000/−1000. Como la pasada 2 solo procesa commits del usuario, el coste extra es mínimo. El parser resuelve `dir/{old => new}/f`. |
-| `--since` en git frente a filtrar después | 20k: 4 376 → 637 ms (×6,9); real-L: 2 832 → 298 ms (×9,5) | **Se usa `--since` = inicio − 2 días** (margen de zonas horarias) y el filtro exacto por fecha de autor se hace en el parser. **No se usa `--until`**: filtra por fecha de commit y perdería commits de diciembre rebaseados en enero. Recortar por arriba no ahorra recorrido, porque el recorrido empieza en las puntas. |
-| Cuerpo del mensaje (`%B`) | +0–1 % de tiempo, +10–15 % de tamaño | **Se incluye.** Hace falta para firmas de IA que no van en trailers (`🤖 Generated with Claude Code`). |
-| Trailers `%(trailers:unfold,separator=%x1d)` | incluido en A | **Se usa** (todos los trailers, no solo `Co-authored-by`), porque los patrones de IA miran varias claves. |
-| `--all` frente a `--branches --remotes --tags` | 0 % | **`--branches --remotes --tags` (+ `HEAD` si existe).** `--all` incluye `refs/stash` y `refs/notes`, que serían commits falsos del usuario. |
-| commit-graph existente | numstat 4 367 → 4 318 ms (−1 %), metadatos 219 → 218 ms, `rev-list --count` 68 → 16 ms | **Se aprovecha si existe** (git lo usa por defecto) y **nunca se escribe**. No compensa sugerirlo: el cuello de botella es el diff de blobs, no el recorrido. Medido solo en el repo sintético, porque escribir un commit-graph en repos reales está prohibido. |
-| `core.bigFileThreshold` | 0 % | No se usa. |
-| Excluir binarios y carpetas generadas por pathspec `:(exclude,glob,icase)` | real-S: 925 → 577 ms (−38 %) | **Se usa en la pasada 2.** Los binarios no aportan líneas (`-\t-`), pero git descomprime el blob para detectarlo. Las exclusiones del usuario se aplican también en el parser, así que el resultado es el mismo con o sin pathspec. |
+| `--no-merges` | 0% (20k: −3%, real-L: 0%) | **Not used.** Merges appear in pass 1 (`%P` with more than one parent) and are counted separately. Without `-m`/`--cc`, git does not emit numstat for merges, so they do not double-count lines. |
+| `--use-mailmap` (`%aN/%aE`) | 0% (±1%) | **Used.** Unifies identities at no cost. Raw `%an/%ae` are also recorded so matching works against either. |
+| `--no-renames` vs `-M` | `-M`: 0% to +11% (real-M 795→883, real-S 879→949) | **`-M` in pass 2.** Without rename detection, renaming a 1,000-line file counts as +1000/−1000. Since pass 2 only processes user commits, the extra cost is minimal. The parser resolves `dir/{old => new}/f`. |
+| `--since` in git vs filtering later | 20k: 4,376 → 637 ms (×6.9); real-L: 2,832 → 298 ms (×9.5) | **Use `--since` = start − 2 days** (time-zone margin) and do exact author-date filtering in the parser. **Do not use `--until`**: it filters by committer date and would drop December commits rebased in January. Trimming the upper bound saves no traversal because traversal starts at the tips. |
+| Message body (`%B`) | +0–1% time, +10–15% size | **Included.** Needed for AI signatures that are not in trailers (`🤖 Generated with Claude Code`). |
+| Trailers `%(trailers:unfold,separator=%x1d)` | included in A | **Used** (all trailers, not just `Co-authored-by`), because AI patterns inspect several keys. |
+| `--all` vs `--branches --remotes --tags` | 0% | **`--branches --remotes --tags` (+ `HEAD` if present).** `--all` includes `refs/stash` and `refs/notes`, which would create false user commits. |
+| existing commit-graph | numstat 4,367 → 4,318 ms (−1%), metadata 219 → 218 ms, `rev-list --count` 68 → 16 ms | **Used if present** (git uses it by default) and **never written**. Not worth suggesting: the bottleneck is blob diffing, not graph traversal. Measured only on the synthetic repo, because writing a commit-graph in real repos is forbidden. |
+| `core.bigFileThreshold` | 0% | Not used. |
+| Excluding binaries and generated folders via pathspec `:(exclude,glob,icase)` | real-S: 925 → 577 ms (−38%) | **Used in pass 2.** Binaries contribute no lines (`-\t-`), yet git still decompresses the blob to detect that. User exclusions are also applied in the parser, so the result is the same with or without pathspec. |
 
-## 3. Comandos finales
+## 3. Final commands
 
-Opciones globales en todas las llamadas:
+Global options on every call:
 `git -C <repo> -c core.quotepath=false -c log.showSignature=false -c color.ui=never --no-pager`
-y entorno `GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat LANG=C`, con stdin cerrado (salvo en la pasada 2).
+and environment `GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat LANG=C`, with stdin closed (except in pass 2).
 
-**Pasada 1, metadatos de todos los autores (una por repo):**
+**Pass 1, metadata for all authors (one per repo):**
 ```
-git log --branches --remotes --tags [HEAD] --since=<inicio-2d> --use-mailmap --date=iso-strict \
+git log --branches --remotes --tags [HEAD] --since=<start-2d> --use-mailmap --date=iso-strict \
   --pretty=format:%x1e%H%x1f%P%x1f%aN%x1f%aE%x1f%an%x1f%ae%x1f%aI%x1f%cI%x1f%(trailers:unfold,separator=%x1d)%x1f%B
 ```
-Registro = `\x1e` … ; campos = `\x1f`; trailers = `\x1d`. `%B` va al final porque es el único campo multilínea.
+Record = `\x1e` … ; fields = `\x1f`; trailers = `\x1d`. `%B` goes last because it is the only multiline field.
 
-**Pasada 2, numstat solo de commits propios no-merge, ya deduplicados:**
+**Pass 2, numstat only for own non-merge commits, already deduplicated:**
 ```
 git log --no-walk=unsorted --stdin -M --numstat --no-textconv --no-ext-diff --format=%x1e%H \
   -- . ':(exclude,glob,icase)**/node_modules/**' ':(exclude,glob,icase)**/*.png' …
 ```
-Los hashes se escriben por stdin desde un hilo aparte para evitar el bloqueo entre stdin y stdout.
+Hashes are written to stdin from a separate thread to avoid deadlock between stdin and stdout.
 
-**Descubrimiento e identidad:**
-`rev-parse --path-format=absolute --show-toplevel --git-common-dir` (deduplica worktrees),
-`config --get remote.origin.url` / `config --get-regexp ^remote\..*\.url$` (plataforma),
-`config --get user.email`, `shortlog -sne --branches --remotes --tags --since=…` (candidatos).
+**Discovery and identity:**
+`rev-parse --path-format=absolute --show-toplevel --git-common-dir` (deduplicates worktrees),
+`config --get remote.origin.url` / `config --get-regexp ^remote\..*\.url$` (platform),
+`config --get user.email`, `shortlog -sne --branches --remotes --tags --since=…` (candidates).
 
-## 4. Streaming y memoria
+## 4. Streaming and memory
 
-`subprocess.Popen` con lectura por bloques de 64 KiB: cada bloque se escribe tal cual en `out/<año>/raw/<repo>.meta.log`, que queda auditable, y a la vez se trocea por `\x1e` para identificar los hashes del usuario. Nunca se carga en memoria la salida completa de un repo. `build_dataset.py` vuelve a leer los `.log` en streaming y solo guarda en memoria los commits del usuario y contadores agregados del resto.
+`subprocess.Popen` reading in 64 KiB chunks: each chunk is written verbatim to `out/<year>/raw/<repo>.meta.log`, which stays auditable, while simultaneously splitting on `\x1e` to identify user hashes. The full output of a repo is never loaded into memory. `build_dataset.py` streams the `.log` files again and only keeps the user's commits and aggregate counters for the rest in memory.
 
-## 5. Deduplicación entre ramas, clones y forks
+## 5. Deduplication across branches, clones, and forks
 
-- **Entre ramas del mismo repo:** `git log` ya emite cada commit una vez aunque sea alcanzable desde varias refs.
-- **Entre clones, forks y worktrees:** medido en los 55 repos locales, la suma da 9 530 commits pero solo hay 4 899 hashes únicos (**un 49 % de duplicados**). Hay tres capas de deduplicación:
-  1. los worktrees se colapsan por `--git-common-dir` antes de lanzar ningún `log`;
-  2. los repos se ordenan de forma determinista (por slug y luego por ruta) y cada hash del usuario se **asigna al primer repo que lo contiene**. La pasada 2 solo pide a cada repo los hashes que le tocaron, así que nunca se calcula numstat dos veces;
-  3. `build_dataset.py` aplica la misma regla al leer los metadatos, de modo que commits, días, horas, etc. se cuentan una sola vez. Los commits ajenos también se deduplican por hash en las métricas de colaboración.
+- **Across branches of the same repo:** `git log` already emits each commit once even if reachable from multiple refs.
+- **Across clones, forks, and worktrees:** measured across the 55 local repos, the sum is 9,530 commits but only 4,899 unique hashes (**49% duplicates**). There are three deduplication layers:
+  1. worktrees are collapsed by `--git-common-dir` before running any `log`;
+  2. repos are sorted deterministically (by slug and then by path) and each user hash is **assigned to the first repo that contains it**. Pass 2 only requests from each repo the hashes assigned to it, so numstat is never computed twice;
+  3. `build_dataset.py` applies the same rule when reading metadata, so commits, days, hours, etc. are counted only once. Other people's commits are also deduplicated by hash in collaboration metrics.
 
-## 6. Paralelización
+## 6. Parallelization
 
-Pool de **hilos** (no procesos): el trabajo pesado lo hace el proceso `git` y el hilo de Python solo lee la tubería, lo que libera el GIL.
+**Thread** pool (not processes): the heavy lifting is done by the `git` process and the Python thread only reads the pipe, which releases the GIL.
 
-| Workers | 55 repos (`--since` 2025, numstat de todos) |
+| Workers | 55 repos (`--since` 2025, numstat for all) |
 |---:|---:|
-| 1 | 10 947 ms |
-| 4 | 3 189 ms |
-| 8 | 1 991 ms |
-| 16 | 1 754 ms |
+| 1 | 10,947 ms |
+| 4 | 3,189 ms |
+| 8 | 1,991 ms |
+| 16 | 1,754 ms |
 
-**Por defecto se usan `min(8, cpu_count)` workers.** A partir de 8 la mejora es marginal (−12 %) y satura el disco en equipos modestos. Se puede cambiar con `workers` en la configuración. Las dos pasadas se paralelizan por separado, porque la pasada 2 depende de la asignación global de hashes.
+**By default `min(8, cpu_count)` workers are used.** Beyond 8 the gain is marginal (−12%) and saturates disk I/O on modest machines. This can be changed via `workers` in the configuration. Both passes are parallelized separately, because pass 2 depends on the global hash assignment.
 
-## 7. Enriquecimiento opcional (solo lectura)
+## 7. Optional enrichment (read-only)
 
-Solo se ejecuta si el usuario lo activa **y** el CLI está autenticado (`gh auth status`, `glab auth status`, `az account show`). Solo se permiten consultas: `gh api graphql` (se rechaza cualquier texto con `mutation`) y GETs.
+Runs only if the user enables it **and** the CLI is authenticated (`gh auth status`, `glab auth status`, `az account show`). Only read queries are allowed: `gh api graphql` (any text containing `mutation` is rejected) and GETs.
 
 ### GitHub: `gh api graphql`
 
-Una sola query por página (validada: **coste 1 punto** de 5 000/h, ~0,7 s):
+A single query per page (validated: **cost 1 point** out of 5,000/h, ~0.7 s):
 ```graphql
 query($login:String!,$from:DateTime!,$to:DateTime!,$prCursor:String,$rvCursor:String,$isCursor:String){
   rateLimit{cost remaining}
@@ -124,30 +124,30 @@ query($login:String!,$from:DateTime!,$to:DateTime!,$prCursor:String,$rvCursor:St
       nodes{issue{createdAt closedAt state repository{nameWithOwner isPrivate}}}}
 }}}
 ```
-- `contributionCalendar` da el total del perfil y las contribuciones de cada día: es el mapa de actividad de las tarjetas cuando hay GitHub.
-- `contributionsCollection` admite **un año como máximo** entre `from` y `to`. Para rangos más largos se trocea.
-- Paginación: las tres conexiones avanzan con su propio cursor. Cuando una se agota, su cursor deja de cambiar y la query se repite hasta que las tres tienen `hasNextPage=false`. Cada página cuesta 1 punto.
-- La visibilidad de los repos (`isPrivate`) se consulta en una sola query con alias (`r0: repository(owner:…,name:…){isPrivate}`), en lotes de 50.
-- Tiempo hasta merge = `mergedAt − createdAt` de las PRs mergeadas. Se guardan la media y la mediana.
+- `contributionCalendar` gives the profile total and daily contributions: it is the activity heatmap on the cards when GitHub is available.
+- `contributionsCollection` accepts **at most one year** between `from` and `to`. Longer ranges are split into chunks.
+- Pagination: all three connections advance with their own cursor. When one is exhausted, its cursor stops changing and the query repeats until all three have `hasNextPage=false`. Each page costs 1 point.
+- Repo visibility (`isPrivate`) is queried in a single aliased query (`r0: repository(owner:…,name:…){isPrivate}`), in batches of 50.
+- Time to merge = `mergedAt − createdAt` for merged PRs. Both mean and median are stored.
 
-### GitHub: fotos de los colaboradores
+### GitHub: collaborator photos
 
-Para los co-autores y las personas que comparten repos contigo (los 40 con más commits en el periodo, sin bots), en una query con alias:
+For co-authors and people who share repos with you (the top 40 by commits in the period, excluding bots), in an aliased query:
 - Email `[<id>+]<login>@users.noreply.github.com`: `user(login:…){login avatarUrl(size:64)}`.
-- Cualquier otro email, si la persona tiene un commit en un repo de GitHub: `repository(…){object(oid:…){...on Commit{authors(first:10){nodes{email user{login avatarUrl(size:64)}}}}}}`. `authors` aplica la misma atribución que GitHub e incluye los co-autores, así que para un co-autor basta con tu propio commit.
+- Any other email, if the person has a commit in a GitHub repo: `repository(…){object(oid:…){...on Commit{authors(first:10){nodes{email user{login avatarUrl(size:64)}}}}}}`. `authors` applies the same attribution as GitHub and includes co-authors, so for a co-author your own commit is enough.
 
-Las fotos se descargan solo de `avatars.githubusercontent.com` a `raw/avatars/<login>.<ext>`; el mapa email → `{login, avatar_url, avatar_file}` queda en `raw/people.json`. Quien no se resuelve se queda con su identicon.
+Photos are downloaded only from `avatars.githubusercontent.com` to `raw/avatars/<login>.<ext>`; the email → `{login, avatar_url, avatar_file}` map is stored in `raw/people.json`. Anyone not resolved keeps their identicon.
 
-### GitHub: commits que faltan en local
+### GitHub: commits missing locally
 
-Medido en un caso real: 634 commits en los repos locales frente a 1 383 contribuciones en el perfil. La diferencia no está en Git: son repos que no estaban clonados (privados incluidos), commits hechos en la web o por automatizaciones y no traídos con `pull`, y contribuciones que no son commits (PRs, reviews, issues). `contributionsCollection` no sirve para recuperarlos: los commits de repos privados salen como `restrictedContributionsCount`, sin desglose, incluso con el token del propio usuario.
+Measured in a real case: 634 commits in local repos vs 1,383 contributions on the profile. The difference is not in Git: it is repos that were not cloned (including private ones), commits made on the web or by automations and not pulled locally, and non-commit contributions (PRs, reviews, issues). `contributionsCollection` cannot recover them: commits in private repos appear as `restrictedContributionsCount`, without breakdown, even with the user's own token.
 
-Lo que sí funciona, siempre en lectura:
-1. `viewer{id login name avatarUrl}` y la lista de repos legibles (`viewer.repositories` con las tres afiliaciones, ordenados por `PUSHED_AT`, y `repositoriesContributedTo`), parando en el primero con `pushedAt` anterior al periodo.
-2. `repository{defaultBranchRef{target{...on Commit{history(since,until,author:{id})}}}}`, 25 repos por query con alias y 100 commits por página. `author:{id}` usa la misma atribución que GitHub (cualquier email verificado de la cuenta). Coste: 1 punto por query.
-3. Solo para los hashes que ningún checkout local tiene (y que no son merges): `gh api repos/<o>/<r>/commits/<sha> --paginate` (GET), que da cada fichero con sus líneas. Así se aplican las mismas exclusiones y la misma detección de lenguajes.
+What does work, still read-only:
+1. `viewer{id login name avatarUrl}` and the list of readable repos (`viewer.repositories` with all three affiliations, ordered by `PUSHED_AT`, and `repositoriesContributedTo`), stopping at the first repo whose `pushedAt` precedes the period.
+2. `repository{defaultBranchRef{target{...on Commit{history(since,until,author:{id})}}}}`, 25 repos per aliased query and 100 commits per page. `author:{id}` uses the same attribution as GitHub (any verified email on the account). Cost: 1 point per query.
+3. Only for hashes that no local checkout contains (and that are not merges): `gh api repos/<o>/<r>/commits/<sha> --paginate` (GET), which returns every file with its line counts. This applies the same exclusions and the same language detection.
 
-Se escribe todo en `raw/gh-<owner>-<repo>.meta.log` / `.numstat.log` con el formato de `git log`, como un checkout más cuya ruta (`~github/…`) se ordena después de cualquier ruta local: si el repo está clonado, el clon local conserva la prioridad. Limitaciones: solo la rama por defecto (lo mismo que cuenta GitHub), sin detección de renombrados y con la zona horaria del equipo, porque la API devuelve las fechas en UTC. En el caso medido: 44 repos listados, 556 commits añadidos y unas 520 llamadas en total (≈ 75 s con 8 workers).
+Everything is written to `raw/gh-<owner>-<repo>.meta.log` / `.numstat.log` in `git log` format, as one more checkout whose path (`~github/…`) sorts after any local path: if the repo is cloned, the local clone keeps priority. Limitations: default branch only (the same as what GitHub counts), no rename detection, and the machine's time zone, because the API returns timestamps in UTC. In the measured case: 44 repos listed, 556 commits added, and roughly 520 calls in total (≈ 75 s with 8 workers).
 
 ### GitLab: `glab api` (REST, GET)
 ```
@@ -156,7 +156,7 @@ glab api "merge_requests?scope=created_by_me&state=all&created_after=…&created
 glab api "merge_requests?reviewer_username=<u>&state=all&updated_after=…&per_page=100" --paginate
 glab api "issues?scope=created_by_me&created_after=…&created_before=…&per_page=100" --paginate
 ```
-Límite en gitlab.com: unas 2 000 peticiones/min autenticado. `--paginate` sigue las cabeceras `Link`. No había un CLI instalado en el entorno de medida, así que **no se ha validado en vivo**.
+Rate limit on gitlab.com: roughly 2,000 requests/min authenticated. `--paginate` follows `Link` headers. No CLI was installed in the measurement environment, so this **has not been validated live**.
 
 ### Azure DevOps: `az repos`
 ```
@@ -164,11 +164,11 @@ az account show
 az repos pr list --org https://dev.azure.com/<org> --project <p> --creator <me> --status all --top 1000 -o json
 az repos pr list --org … --project … --reviewer <me> --status all --top 1000 -o json
 ```
-Organización y proyecto se sacan de las URLs de remoto `dev.azure.com/<org>/<project>/_git/<repo>`. Paginación con `--skip`. Límite basado en TSTU (unos 200 por usuario cada 5 min). **No validado en vivo.**
+Organization and project are extracted from `dev.azure.com/<org>/<project>/_git/<repo>` remote URLs. Pagination via `--skip`. Rate limit is TSTU-based (roughly 200 per user every 5 min). **Not validated live.**
 
-## 8. Errores conocidos y cómo se tratan
+## 8. Known errors and how they are handled
 
-- `detected dubious ownership`: el repo se omite con aviso. **Nunca** se añade `safe.directory`, porque eso escribe configuración.
-- Repos vacíos o `HEAD` sin nacer: antes se comprueba `rev-parse -q --verify HEAD`.
-- `shortlog` sin revisiones lee de stdin: por eso stdin siempre se cierra (`DEVNULL`).
-- Relojes desajustados: `--since` corta el recorrido con un margen de 5 commits (heurística interna de git). Commits con fecha de commit muy anterior a su fecha de autor podrían perderse. Es raro y está documentado.
+- `detected dubious ownership`: the repo is skipped with a warning. `safe.directory` is **never** added, because that writes configuration.
+- Empty repos or unborn `HEAD`: `rev-parse -q --verify HEAD` is checked first.
+- `shortlog` without revisions reads from stdin: that is why stdin is always closed (`DEVNULL`).
+- Skewed clocks: `--since` stops traversal with a 5-commit margin (git's internal heuristic). Commits whose committer date is much earlier than their author date could be missed. This is rare and documented.
