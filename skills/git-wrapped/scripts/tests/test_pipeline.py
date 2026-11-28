@@ -1,6 +1,6 @@
 """End-to-end tests on synthetic repos (temp dir only).
 
-  python -m unittest discover -s git-wrapped/scripts/tests -v
+  python -m unittest discover -s skills/git-wrapped/scripts/tests -v
   KEEP_FIXTURE=1 ...   keeps the temp dir (outputs under <tmp>/work/out/2026/) for visual review.
 
 Expected values are derived by hand from the commit list in fixture.py.
