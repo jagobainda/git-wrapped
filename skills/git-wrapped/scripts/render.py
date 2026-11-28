@@ -1,18 +1,9 @@
 #!/usr/bin/env python3
-"""render.py - fill the fixed templates with dataset.json + narrative.json.
-
-  python render.py --config wrapped.config.json            # render every configured output
-  python render.py --config wrapped.config.json --check    # only validate narrative.json
-  python render.py --config wrapped.config.json --skeleton # print a narrative skeleton (no prose)
-  options: --dataset P --narrative P --out DIR --no-png --strict
-
-No creative logic here: texts come from narrative.json, numbers from dataset.json, layout
-from templates/. Placeholder syntax is documented in references/templates.md.
-"""
 from __future__ import annotations
 
 import argparse
 import base64
+import datetime as dt
 import hashlib
 import html
 import json
@@ -30,22 +21,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C  # noqa: E402
 from build_dataset import get_path  # noqa: E402
 
+USAGE = """render.py - fill the fixed templates with dataset.json + narrative.json.
+
+  python render.py --config wrapped.config.json            # render every configured output
+  python render.py --config wrapped.config.json --check    # only validate narrative.json
+  python render.py --config wrapped.config.json --skeleton # print a narrative skeleton (no prose)
+  options: --dataset P --narrative P --out DIR --no-png --strict
+
+No creative logic here: texts come from narrative.json, numbers from dataset.json, layout
+from templates/. Placeholder syntax is documented in references/templates.md.
+"""
+
 T = C.TEMPLATES_DIR
 TOKEN = re.compile(r"\{\{\{\s*([^{}\s]+)\s*\}\}\}|\{\{>\s*([\w./-]+)\s*\}\}|\{\{\s*([^{}\s]+)\s*\}\}")
 NPH = re.compile(r"\{([a-z_][\w.\[\]]*)(?:\|(\w+))?\}")
 CARDS = {"card-vertical": (1080, 1920), "card-horizontal": (1200, 630), "card-square": (1080, 1080)}
 STORY_LIMIT = {"card-vertical": 3, "card-square": 2, "card-horizontal": 1}
 NARRATIVE_SECTIONS = ("calendar", "time", "repos", "languages", "highlights", "messages", "collaboration", "ai", "yoy", "enrichment", "prs")
+DATASET_MONDAY, DATASET_WEDNESDAY, DATASET_FRIDAY, DATASET_SUNDAY = 0, 2, 4, 6
 
-
-# ============================================================================ formatting
 
 class Fmt:
     def __init__(self, strings: dict):
         self.s, self.f = strings, strings["format"]
         self.seps = str.maketrans({",": self.f["thousands"], ".": self.f["decimal"]})
-        first = 6 if self.f["week_start"] == "sunday" else 0
-        self.week = [(first + i) % 7 for i in range(7)]   # display order; the dataset is Monday first
+        first = DATASET_SUNDAY if self.f["week_start"] == "sunday" else DATASET_MONDAY
+        self.display_week = [(first + i) % 7 for i in range(7)]
         self.h12 = self.f["clock"] == "12h"
 
     def int(self, v) -> str:
@@ -84,7 +85,6 @@ class Fmt:
         return f"{h % 12 or 12}\u00a0{'AM' if h < 12 else 'PM'}" if self.h12 else f"{h:02d}:00"
 
     def hour_tick(self, h) -> str:
-        """Short hour for chart axes: 03 or 3a."""
         return f"{h % 12 or 12}{'a' if h < 12 else 'p'}" if self.h12 else f"{h:02d}"
 
     def hours(self, v) -> str:
@@ -121,7 +121,6 @@ FORMAT_CHOICES = {"week_start": ("monday", "sunday"), "clock": ("24h", "12h"), "
 
 
 def _strings_diff(ref, got, path="") -> list[str]:
-    """Differences between a translation and the English strings: keys, list lengths and {slots}."""
     if isinstance(ref, dict):
         if not isinstance(got, dict):
             return [f"{path or 'root'}: expected an object"]
@@ -143,7 +142,6 @@ def _strings_diff(ref, got, path="") -> list[str]:
 
 
 def load_strings(lang: str, config_dir: Path) -> dict:
-    """Built-in strings for es/en; any other language comes from i18n.<lang>.json next to the config."""
     builtin = C.read_json(T / "i18n.json")
     if lang in builtin:
         return builtin[lang]
@@ -159,8 +157,6 @@ def load_strings(lang: str, config_dir: Path) -> dict:
     return strings
 
 
-# ============================================================================ narrative
-
 def render_text(text: str, ds: dict, fmt: Fmt) -> str:
     def sub(m):
         ok, v = resolve(ds, m.group(1))
@@ -171,8 +167,6 @@ def render_text(text: str, ds: dict, fmt: Fmt) -> str:
 
 
 def resolve(ds, path):
-    """(ok, value). ok=False only when a dict key is missing (typo); a null parent or an
-    index past the end of a (possibly empty) list resolves to (True, None)."""
     d = ds
     for part in re.findall(r"[^.\[\]]+|\[\d+\]", path):
         if d is None:
@@ -191,10 +185,6 @@ def resolve(ds, path):
     return True, d
 
 
-def _path_exists(ds, path) -> bool:
-    return resolve(ds, path)[0]
-
-
 def iter_blocks(narr: dict):
     for k in ("title", "tagline", "intro"):
         if k in narr:
@@ -210,19 +200,16 @@ def _ai_hidden(ds: dict) -> bool:
 
 
 def _contrib(ds: dict) -> dict | None:
-    """GitHub contributions block when gh was available, else None (the wrapped is about commits)."""
     c = ds.get("contributions") or {}
     return c if c.get("available") else None
 
 
 def _calendar_source(ds: dict, strings: dict):
-    """(calendar, unit): GitHub's contribution calendar when available, otherwise the commit one."""
     c = _contrib(ds)
     return (c["calendar"], strings["contributions_total"]) if c and c.get("calendar") else (ds["calendar"], strings["commits"])
 
 
 def _enrichment_rows(ds: dict):
-    """Platforms for the 'on the platform' summary; GitHub has its own section when contributions exist."""
     skip = {"github"} if _contrib(ds) else set()
     return [(p, d) for p, d in (ds.get("enrichment") or {}).items() if d.get("available") and p not in skip]
 
@@ -232,7 +219,6 @@ CONTRIB_COLORS = {"commits": "var(--success)", "prs": "var(--done)", "reviews": 
 
 
 def _ai_paths(block: dict) -> list[str]:
-    """Dataset paths under `ai.` used by a narrative block (refs, placeholders, stat)."""
     paths = list(block.get("refs") or []) + [(block.get("stat") or {}).get("ref") or ""]
     paths += [m.group(1) for k in ("text", "headline") for m in NPH.finditer(block.get(k) or "")]
     return sorted({p for p in paths if p.startswith("ai.")})
@@ -264,55 +250,61 @@ def check_narrative(narr: dict, ds: dict, fmt: Fmt, dataset_bytes: bytes):
         if cid not in ids:
             errors.append(f"cards.stories: unknown story id '{cid}'")
     for name, block in iter_blocks(narr):
-        if not isinstance(block, dict):
-            errors.append(f"{name}: must be an object with text/refs")
+        block_errors, block_warnings = _check_block(name, block, ds, fmt, ai_off)
+        errors += block_errors
+        warnings += block_warnings
+    return errors, warnings
+
+
+def _check_block(name: str, block, ds: dict, fmt: Fmt, ai_off: bool):
+    errors, warnings = [], []
+    if not isinstance(block, dict):
+        return [f"{name}: must be an object with text/refs"], []
+    if name == "sections.ai" and ai_off:
+        return [], []
+    for r in _ai_paths(block) if ai_off else []:
+        errors.append(f"{name}: '{r}' is about AI, but the AI section is disabled (show_ai=false); do not mention AI")
+    refs = block.get("refs") or []
+    if not refs:
+        errors.append(f"{name}: 'refs' must list the dataset fields the text is based on")
+    for r in refs:
+        ok, v = resolve(ds, r)
+        if not ok:
+            errors.append(f"{name}: ref '{r}' does not exist in dataset.json")
+        elif v is None:
+            errors.append(f"{name}: ref '{r}' is null/empty in this dataset; pick another story")
+    texts = {k: block.get(k) for k in ("text", "headline") if block.get(k)}
+    if name.startswith("stories") and not block.get("headline"):
+        errors.append(f"{name}: missing headline")
+    stat = block.get("stat")
+    if stat:
+        if get_path(ds, stat.get("ref", "")) is None:
+            errors.append(f"{name}: stat.ref '{stat.get('ref')}' is missing or null")
+        if stat.get("ref") and stat["ref"] not in refs:
+            warnings.append(f"{name}: stat.ref should also be listed in refs")
+    for k, txt in texts.items():
+        for m in NPH.finditer(txt):
+            ok, v = resolve(ds, m.group(1))
+            if ok and v is None:
+                errors.append(f"{name}.{k}: placeholder {{{m.group(1)}}} is null in this dataset")
+        try:
+            out = render_text(txt, ds, fmt)
+        except KeyError as e:
+            errors.append(f"{name}.{k}: placeholder {{{e.args[0]}}} not found in dataset.json")
             continue
-        if name == "sections.ai" and ai_off:
+        except ValueError as e:
+            errors.append(f"{name}.{k}: {e}")
             continue
-        for r in _ai_paths(block) if ai_off else []:
-            errors.append(f"{name}: '{r}' is about AI, but the AI section is disabled (show_ai=false); do not mention AI")
-        refs = block.get("refs") or []
-        if not refs:
-            errors.append(f"{name}: 'refs' must list the dataset fields the text is based on")
-        for r in refs:
-            ok, v = resolve(ds, r)
-            if not ok:
-                errors.append(f"{name}: ref '{r}' does not exist in dataset.json")
-            elif v is None:
-                errors.append(f"{name}: ref '{r}' is null/empty in this dataset; pick another story")
-        texts = {k: block.get(k) for k in ("text", "headline") if block.get(k)}
-        if name.startswith("stories") and not block.get("headline"):
-            errors.append(f"{name}: missing headline")
-        stat = block.get("stat")
-        if stat:
-            if get_path(ds, stat.get("ref", "")) is None:
-                errors.append(f"{name}: stat.ref '{stat.get('ref')}' is missing or null")
-            if stat.get("ref") and stat["ref"] not in refs:
-                warnings.append(f"{name}: stat.ref should also be listed in refs")
-        for k, txt in texts.items():
-            for m in NPH.finditer(txt):
-                ok, v = resolve(ds, m.group(1))
-                if ok and v is None:
-                    errors.append(f"{name}.{k}: placeholder {{{m.group(1)}}} is null in this dataset")
-            try:
-                out = render_text(txt, ds, fmt)
-            except KeyError as e:
-                errors.append(f"{name}.{k}: placeholder {{{e.args[0]}}} not found in dataset.json")
-                continue
-            except ValueError as e:
-                errors.append(f"{name}.{k}: {e}")
-                continue
-            literal = NPH.sub("", txt)
-            if re.search(r"\d", literal):
-                warnings.append(f"{name}.{k}: contains literal digits; numbers must come from {{placeholders}}")
-            lim = {"title": 60, "tagline": 110, "headline": 60}.get(k if k == "headline" else name, 320)
-            if len(out) > lim:
-                warnings.append(f"{name}.{k}: {len(out)} chars (recommended <= {lim})")
+        literal = NPH.sub("", txt)
+        if re.search(r"\d", literal):
+            warnings.append(f"{name}.{k}: contains literal digits; numbers must come from {{placeholders}}")
+        lim = {"title": 60, "tagline": 110, "headline": 60}.get(k if k == "headline" else name, 320)
+        if len(out) > lim:
+            warnings.append(f"{name}.{k}: {len(out)} chars (recommended <= {lim})")
     return errors, warnings
 
 
 def skeleton(ds: dict, lang: str, dataset_bytes: bytes) -> dict:
-    """Structure only: suggests the top insights as stories, no prose."""
     stories = [{"id": i["id"], "icon": "star", "headline": "", "text": "", "stat": {"ref": i["ref"], "label": ""},
                 "refs": [i["ref"]]} for i in ds.get("insights", [])[:7]]
     return {"schema_version": "1.0.0", "lang": lang, "dataset_sha256": hashlib.sha256(dataset_bytes).hexdigest(),
@@ -322,14 +314,26 @@ def skeleton(ds: dict, lang: str, dataset_bytes: bytes) -> dict:
             "cards": {"stories": [s["id"] for s in stories[:3]]}}
 
 
-# ============================================================================ fragments
-
 def esc(s) -> str:
     return html.escape(str(s), quote=True)
 
 
+def _short_month(strings: dict, ym: str) -> str:
+    return strings["month_short"][int(ym[5:7]) - 1]
+
+
+def _week_grid(days: list, fmt: Fmt) -> tuple[int, int]:
+    start = dt.date.fromisoformat(days[0]["date"])
+    off = fmt.display_week.index(start.weekday())
+    return off, (len(days) + off + 6) // 7
+
+
+def _yoy_change(fmt: Fmt, d: dict, is_pct: bool) -> str:
+    return (fmt.signed(d["delta"]) + (" pp" if is_pct else "")
+            + (f' ({fmt.signed_pct(d["pct"])})' if d.get("pct") is not None and not is_pct else ""))
+
+
 def identicon(seed: str) -> str:
-    """GitHub-style default avatar: 5x5 mirrored grid, one colour derived from the seed, on #f0f0f0."""
     h = hashlib.md5(seed.encode("utf-8")).digest()
     color = f"hsl({(h[13] << 8 | h[14]) % 360}, {45 + h[15] % 20}%, {48 + h[12] % 14}%)"
     cells = []
@@ -346,9 +350,7 @@ class Frags:
     def __init__(self, ds, narr, fmt: Fmt, strings, icons, raw_dir: Path | None = None):
         self.ds, self.n, self.f, self.s, self.icons, self.raw = ds, narr, fmt, strings, icons, raw_dir
 
-    # ---------------------------------------------------------------- profile
     def _avatar(self, file, seed):
-        """Downloaded photo embedded as a data URI, or the GitHub-style identicon."""
         uri = data_uri(self.raw / file) if file and self.raw else None
         inner = f'<img src="{uri}" alt="">' if uri else identicon(seed)
         return f'<span class="avatar">{inner}</span>'
@@ -358,7 +360,6 @@ class Frags:
         return self._avatar(prof.get("avatar_file"), prof.get("login") or prof["display_name"])
 
     def ai_tile(self, layout="stack", alt="repos_active"):
-        """AI tile when the AI section is shown; otherwise the `alt` total (repos_active, files_touched)."""
         if not _ai_hidden(self.ds):
             return self._tile("tile ai", "sparkle", self.f.pct(self.ds["ai"]["assisted_pct"]), self.s["ai_assisted"], layout)
         icon = {"repos_active": "repo", "files_touched": "file"}[alt]
@@ -370,7 +371,6 @@ class Frags:
         return f'<div class="{cls}"><span class="lab">{self.icon(icon)}{esc(label)}</span>{self._num(value)}</div>'
 
     def num(self, path, cls=""):
-        """Tile figure. --len lets the CSS shrink long numbers to the tile width instead of overflowing."""
         ok, v = resolve(self.ds, path)
         if not ok:
             raise KeyError(path)
@@ -384,14 +384,10 @@ class Frags:
         return (f'<svg class="{cls}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" '
                 f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{body}</svg>')
 
-    # ---------------------------------------------------------------- heatmap
     def heatmap(self, cell=11, gap=3, labels=True, radius=2, font=10):
         cal, unit = _calendar_source(self.ds, self.s)
         days = cal["days"]
-        import datetime as dt
-        start = dt.date.fromisoformat(days[0]["date"])
-        off = self.f.week.index(start.weekday())
-        cols = (len(days) + off + 6) // 7
+        off, cols = _week_grid(days, self.f)
         lx = (font * 2.4) if labels else 0
         ty = (font + 6) if labels else 0
         step = cell + gap
@@ -405,15 +401,15 @@ class Frags:
             c, r = idx // 7, idx % 7
             x, y = lx + c * step, ty + r * step
             month = d["date"][5:7]
-            # label a month on the first column whose top day belongs to it (GitHub-like)
-            if labels and r == 0 and d["date"][8:10] <= "07" and month != last_m and c < cols - 1:
+            first_column_of_month = r == 0 and d["date"][8:10] <= "07"
+            if labels and first_column_of_month and month != last_m and c < cols - 1:
                 out.append(f'<text x="{x:g}" y="{font:g}" font-size="{font}">{esc(self.s["month_short"][int(month) - 1])}</text>')
                 last_m = month
             title = f'{d["count"]} {unit} · {self.f.date(d["date"])}'
             out.append(f'<rect class="l{d["level"]}" x="{x:g}" y="{y:g}" width="{cell}" height="{cell}" rx="{radius}"><title>{esc(title)}</title></rect>')
         if labels:
-            for r, wd in enumerate(self.f.week):
-                if wd in (0, 2, 4):  # Mon, Wed, Fri
+            for r, wd in enumerate(self.f.display_week):
+                if wd in (DATASET_MONDAY, DATASET_WEDNESDAY, DATASET_FRIDAY):
                     out.append(f'<text x="0" y="{ty + r * step + cell - 1:g}" font-size="{font}">{esc(self.s["weekday_short"][wd])}</text>')
         out.append("</svg>")
         return "".join(out)
@@ -422,7 +418,6 @@ class Frags:
         sq = "".join(f'<svg class="hm" width="{cell}" height="{cell}" viewBox="0 0 {cell} {cell}"><rect class="l{i}" width="{cell}" height="{cell}" rx="2"/></svg>' for i in range(5))
         return f'<span class="hm-legend">{esc(self.s["less"])} {sq} {esc(self.s["more"])}</span>'
 
-    # ---------------------------------------------------------------- bar charts
     def bars(self, values, labels, w=640, h=160, label_every=1, highlight_max=True, fmt_vals=False):
         n = len(values)
         mx = max(values) or 1
@@ -450,11 +445,11 @@ class Frags:
 
     def weekday_chart(self, **kw):
         wd = self.ds["time"]["by_weekday"]
-        return self.bars([wd[i] for i in self.f.week], [self.s["weekday_short"][i] for i in self.f.week], **kw)
+        return self.bars([wd[i] for i in self.f.display_week], [self.s["weekday_short"][i] for i in self.f.display_week], **kw)
 
     def months_chart(self, **kw):
         ms = self.ds["calendar"]["months"]
-        return self.bars([m["commits"] for m in ms], [self.s["month_short"][int(m["month"][5:7]) - 1] for m in ms], **kw)
+        return self.bars([m["commits"] for m in ms], [_short_month(self.s, m["month"]) for m in ms], **kw)
 
     def punchcard(self, w=720, h=230):
         p = self.ds["time"]["punchcard"]
@@ -464,7 +459,7 @@ class Frags:
         out = [f'<svg class="chart" viewBox="0 0 {w} {h}" width="100%" role="img">']
         for hgt in range(0, 24, 3):
             out.append(f'<text x="{lx + hgt * cw + cw / 2:.1f}" y="11" font-size="11" text-anchor="middle">{esc(self.f.hour_tick(hgt))}</text>')
-        for row, r in enumerate(self.f.week):
+        for row, r in enumerate(self.f.display_week):
             out.append(f'<text x="0" y="{ty + row * ch + ch / 2 + 4:.1f}" font-size="11">{esc(self.s["weekday_short"][r])}</text>')
             for c in range(24):
                 v = p[r][c]
@@ -486,7 +481,6 @@ class Frags:
                 f'stroke-dasharray="{dash:.2f} {circ:.2f}" stroke-linecap="round" transform="rotate(-90 {size/2} {size/2})"/>'
                 f'<text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" font-size="{size/6.2:.0f}" font-weight="700" style="fill:var(--fg)">{lbl}</text></svg>')
 
-    # ---------------------------------------------------------------- languages
     def _lang_rows(self, k=6):
         top = self.ds["languages"]["top"]
         rows = top[:k]
@@ -515,7 +509,6 @@ class Frags:
     def _empty_row(self, n):
         return f'<tr><td colspan="{n}" class="muted">{esc(self.s["no_data"])}</td></tr>'
 
-    # ---------------------------------------------------------------- repos / files
     def platform_badges(self):
         plats = [p for p in self.ds["sources"]["platforms"] if p["active"] or p["repos"]]
         icon = {"github": "branch", "gitlab": "branch", "bitbucket": "branch", "azure": "server", "gitea": "branch",
@@ -543,7 +536,6 @@ class Frags:
                for x in self.ds["files"]["top"]]
         return "".join(out) or self._empty_row(4)
 
-    # ---------------------------------------------------------------- highlights / messages / collab
     def commit_box(self, key, title, icon):
         c = self.ds["highlights"].get(key)
         if not c:
@@ -612,13 +604,12 @@ class Frags:
             fv = self.f.pct if is_pct else self.f.int
             ch = d["delta"]
             cls = "add" if ch > 0 else "del" if ch < 0 else "muted"
-            change = (self.f.signed(ch) + (" pp" if is_pct else "")) + (f' ({self.f.signed_pct(d["pct"])})' if d.get("pct") is not None and not is_pct else "")
+            change = _yoy_change(self.f, d, is_pct)
             out.append(f'<tr><td>{esc(self.s["yoy_metrics"].get(k, k))}</td><td class="num">{fv(d["previous"])}</td>'
                        f'<td class="num">{fv(d["current"])}</td><td class="num {cls}">{esc(change)}</td></tr>')
         return "".join(out)
 
     def enrichment(self):
-        e = self.ds.get("enrichment") or {}
         out = []
         for plat, d in _enrichment_rows(self.ds):
             label = C.PLATFORM_LABELS.get(plat, plat)
@@ -631,9 +622,7 @@ class Frags:
             out.append(f'<h3 class="sub">{esc(label)}</h3><div class="tiles">{tiles}</div>')
         return "".join(out)
 
-    # ---------------------------------------------------------------- contributions (GitHub)
     def contrib_tiles(self, layout="stack", k=4):
-        """Headline tiles when GitHub contributions are available: total first, then what makes it up."""
         c = _contrib(self.ds)
         if not c:
             return ""
@@ -698,7 +687,7 @@ class Frags:
         if not c:
             return ""
         ms = c["prs"]["by_month"]
-        return self.bars([m["opened"] for m in ms], [self.s["month_short"][int(m["month"][5:7]) - 1] for m in ms], **kw)
+        return self.bars([m["opened"] for m in ms], [_short_month(self.s, m["month"]) for m in ms], **kw)
 
     def review_states(self):
         c = _contrib(self.ds)
@@ -737,7 +726,6 @@ class Frags:
             out.append(f'<tr><td colspan="4" class="muted">{self.icon("lock")} {esc(note)}</td></tr>')
         return "".join(out) or self._empty_row(4)
 
-    # ---------------------------------------------------------------- stories
     def _story_stat(self, st):
         stat = st.get("stat") or {}
         if not stat.get("ref"):
@@ -769,18 +757,13 @@ class Frags:
         return "".join(out)
 
 
-# ============================================================================ markdown fragments
-
 class MdFrags:
     def __init__(self, ds, narr, fmt: Fmt, strings):
         self.ds, self.n, self.f, self.s = ds, narr, fmt, strings
 
     def heatmap(self):
-        import datetime as dt
         days = _calendar_source(self.ds, self.s)[0]["days"]
-        start = dt.date.fromisoformat(days[0]["date"])
-        off = self.f.week.index(start.weekday())
-        cols = (len(days) + off + 6) // 7
+        off, cols = _week_grid(days, self.f)
         grid =[[" "] * cols for _ in range(7)]
         chars = "·░▒▓█"
         header = [" "] * (cols + 4)
@@ -795,7 +778,7 @@ class MdFrags:
                     header[c:c + 3] = list(lab.ljust(3))
                 last = m
         rows = ["    " + "".join(header).rstrip()]
-        for r, wd in enumerate(self.f.week):
+        for r, wd in enumerate(self.f.display_week):
             rows.append(f'{self.s["weekday_short"][wd]:<3} ' + "".join(grid[r]))
         rows.append(f'\n{self.s["less"]} · ░ ▒ ▓ █ {self.s["more"]}')
         return "```text\n" + "\n".join(rows) + "\n```"
@@ -806,7 +789,7 @@ class MdFrags:
     def months_chart(self):
         ms = self.ds["calendar"]["months"]
         mx = max([m["commits"] for m in ms] + [1])
-        xs = ", ".join(self._q(self.s["month_short"][int(m["month"][5:7]) - 1]) for m in ms)
+        xs = ", ".join(self._q(_short_month(self.s, m["month"])) for m in ms)
         return ("```mermaid\nxychart-beta\n"
                 f"    x-axis [{xs}]\n    y-axis {self._q(self.s['commits'])} 0 --> {mx}\n"
                 f"    bar [{', '.join(str(m['commits']) for m in ms)}]\n```")
@@ -820,7 +803,7 @@ class MdFrags:
     def weekday_table(self):
         wd = self.ds["time"]["by_weekday"]
         mx = max(wd + [1])
-        rows = [f"| {self.s['weekday_names'][i].capitalize()} | {'█' * round(12 * v / mx) or ('▏' if v else '')} {v} |" for i, v in ((i, wd[i]) for i in self.f.week)]
+        rows = [f"| {self.s['weekday_names'][i].capitalize()} | {'█' * round(12 * v / mx) or ('▏' if v else '')} {v} |" for i, v in ((i, wd[i]) for i in self.f.display_week)]
         return f"| {self.s['by_weekday']} | {self.s['commits']} |\n|---|---|\n" + "\n".join(rows)
 
     def lang_pie(self):
@@ -905,7 +888,7 @@ class MdFrags:
             is_pct = k.endswith("pct")
             fv = self.f.pct if is_pct else self.f.int
             arrow = "📈" if d["delta"] > 0 else "📉" if d["delta"] < 0 else "➖"
-            ch = self.f.signed(d["delta"]) + (" pp" if is_pct else "") + (f" ({self.f.signed_pct(d['pct'])})" if d.get("pct") is not None and not is_pct else "")
+            ch = _yoy_change(self.f, d, is_pct)
             rows.append(f"| {self.s['yoy_metrics'].get(k, k)} | {fv(d['previous'])} | {fv(d['current'])} | {arrow} {ch} |")
         return (f"| {self.s['metric']} | {y['previous_label']} | {self.ds['period']['label']} | {self.s['change']} |\n"
                 "|---|--:|--:|--:|\n" + "\n".join(rows))
@@ -961,7 +944,6 @@ class MdFrags:
         return f"## 🔀 {self.s['enrichment_title']}\n\n{self._sec('enrichment')}\n\n{table}" if table else ""
 
     def summary_table(self):
-        """Headline numbers: total contributions and their parts with GitHub, otherwise the commit totals."""
         c, t = _contrib(self.ds), self.ds["totals"]
         if c:
             parts = {b["id"]: b["count"] for b in c["breakdown"]}
@@ -1009,7 +991,7 @@ class MdFrags:
                  f"| **{self.f.int(p['opened'])}** | **{self.f.int(p['merged'])}** | **{self.f.pct(p['merge_rate_pct'])}** | "
                  f"**{hours(p['median_hours_to_merge'])}** | **{self.f.int(r['total'])}** | **{self.f.int(i['opened'])}** |"]
         if any(m["opened"] for m in p["by_month"]):
-            xs = ", ".join(self._q(self.s["month_short"][int(m["month"][5:7]) - 1]) for m in p["by_month"])
+            xs = ", ".join(self._q(_short_month(self.s, m["month"])) for m in p["by_month"])
             mx = max(m["opened"] for m in p["by_month"])
             lines.append("```mermaid\nxychart-beta\n" f"    x-axis [{xs}]\n    y-axis {self._q(self.s['prs_opened'])} 0 --> {mx}\n"
                          f"    bar [{', '.join(str(m['opened']) for m in p['by_month'])}]\n```")
@@ -1028,8 +1010,6 @@ class MdFrags:
                          f"{self.s['reviews']} |\n|---|--:|--:|--:|\n{rows}\n\n</details>")
         return "\n\n".join(l for l in lines if l)
 
-
-# ============================================================================ template engine
 
 class Context:
     def __init__(self, ds, narr, fmt, strings, icons, frags, meta, md=None):
@@ -1095,8 +1075,6 @@ def fill(template: str, ctx: Context, escape=True, depth=0) -> str:
     return TOKEN.sub(sub, template)
 
 
-# ============================================================================ PNG export
-
 def find_browser() -> str | None:
     env = os.environ.get("CHROME_PATH")
     if env and Path(env).exists():
@@ -1134,18 +1112,23 @@ def png_size(path: Path):
     return struct.unpack(">II", head[16:24]) if head[:8] == b"\x89PNG\r\n\x1a\n" else None
 
 
-def export_png(html_path: Path, png_path: Path, w: int, h: int) -> str:
+def _try_optional_playwright(html_path: Path, png_path: Path, w: int, h: int) -> bool:
     try:
-        from playwright.sync_api import sync_playwright  # optional, only if already installed
+        from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
             b = p.chromium.launch()
             pg = b.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
             pg.goto(html_path.resolve().as_uri())
             pg.screenshot(path=str(png_path))
             b.close()
-        return "playwright"
+        return True
     except Exception:
-        pass
+        return False
+
+
+def export_png(html_path: Path, png_path: Path, w: int, h: int) -> str:
+    if _try_optional_playwright(html_path, png_path, w, h):
+        return "playwright"
     exe = find_browser()
     if not exe:
         return ""
@@ -1161,10 +1144,30 @@ def export_png(html_path: Path, png_path: Path, w: int, h: int) -> str:
     return Path(exe).stem if png_path.exists() else ""
 
 
-# ============================================================================ main
+def build_meta(ds: dict, cfg: dict, strings: dict, fmt: Fmt, lang: str) -> dict:
+    y = ds.get("yoy")
+    return {
+        "lang": lang, "dir": strings["format"]["dir"], "theme_default": {"both": "auto", "dark": "dark", "light": "light"}[cfg["theme"]],
+        "label": ds["period"]["label"],
+        "period_text": f'{fmt.date(ds["period"]["start"])} – {fmt.date(ds["period"]["end"])}',
+        "yoy_title": strings["yoy_title"].replace("{prev}", y["previous_label"]) if y else "",
+        "method_text": strings["method_text"].replace("{patterns}", str(ds["sources"]["exclusion_patterns"])),
+        "hide": {"yoy": "" if y else "hidden",
+                 "enrichment": "" if _enrichment_rows(ds) else "hidden",
+                 "contrib": "" if _contrib(ds) else "hidden", "commits_only": "hidden" if _contrib(ds) else "",
+                 "ai": "" if ds["ai"]["assisted_commits"] and not _ai_hidden(ds) else "hidden",
+                 "collab": "" if (ds["collaboration"]["coauthors"] or ds["collaboration"]["shared_repo_people"]) else "hidden"},
+        "busiest_month": fmt.month(ds["calendar"]["busiest_month"]["month"]) if ds["calendar"]["busiest_month"] else strings["no_data"],
+        "busiest_day": fmt.date(ds["calendar"]["busiest_day"]["date"]) if ds["calendar"]["busiest_day"] else strings["no_data"],
+        "peak_weekday": fmt.weekday(ds["time"]["peak_weekday"]) if ds["time"]["peak_weekday"] is not None else strings["no_data"],
+        "peak_hour": fmt.hour(ds["time"]["peak_hour"]) if ds["time"]["peak_hour"] is not None else strings["no_data"],
+        "top_repo": ds["repos"]["top"][0]["name"] if ds["repos"]["top"] else strings["no_data"],
+        "top_language": ds["languages"]["top"][0]["name"] if ds["languages"]["top"] else strings["no_data"],
+    }
+
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=USAGE, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="wrapped.config.json")
     ap.add_argument("--dataset")
     ap.add_argument("--narrative")
@@ -1205,26 +1208,7 @@ def main():
 
     icons = {k: v for k, v in C.read_json(T / "icons.json").items() if not k.startswith("_")}
     themes = ["dark", "light"] if cfg["theme"] == "both" else [cfg["theme"]]
-    y = ds.get("yoy")
-    meta = {
-        "lang": lang, "dir": strings["format"]["dir"], "theme_default": {"both": "auto", "dark": "dark", "light": "light"}[cfg["theme"]],
-        "label": ds["period"]["label"],
-        "period_text": f'{fmt.date(ds["period"]["start"])} – {fmt.date(ds["period"]["end"])}',
-        "yoy_title": strings["yoy_title"].replace("{prev}", y["previous_label"]) if y else "",
-        "method_text": strings["method_text"].replace("{patterns}", str(ds["sources"]["exclusion_patterns"])),
-        "hide": {"yoy": "" if y else "hidden",
-                 "enrichment": "" if _enrichment_rows(ds) else "hidden",
-                 "contrib": "" if _contrib(ds) else "hidden", "commits_only": "hidden" if _contrib(ds) else "",
-                 "ai": "" if ds["ai"]["assisted_commits"] and not _ai_hidden(ds) else "hidden",
-                 "collab": "" if (ds["collaboration"]["coauthors"] or ds["collaboration"]["shared_repo_people"]) else "hidden"},
-        "busiest_month": fmt.month(ds["calendar"]["busiest_month"]["month"]) if ds["calendar"]["busiest_month"] else strings["no_data"],
-        "busiest_day": fmt.date(ds["calendar"]["busiest_day"]["date"]) if ds["calendar"]["busiest_day"] else strings["no_data"],
-        "peak_weekday": fmt.weekday(ds["time"]["peak_weekday"]) if ds["time"]["peak_weekday"] is not None else strings["no_data"],
-        "peak_hour": fmt.hour(ds["time"]["peak_hour"]) if ds["time"]["peak_hour"] is not None else strings["no_data"],
-        "top_repo": ds["repos"]["top"][0]["name"] if ds["repos"]["top"] else strings["no_data"],
-        "top_language": ds["languages"]["top"][0]["name"] if ds["languages"]["top"] else strings["no_data"],
-        "net_sign": "+" if ds["totals"]["lines_net"] >= 0 else "\u2212",
-    }
+    meta = build_meta(ds, cfg, strings, fmt, lang)
     od.mkdir(parents=True, exist_ok=True)
     frags = lambda d: Frags(d, narr, fmt, strings, icons, od / "raw")
     written = []
@@ -1233,7 +1217,7 @@ def main():
             continue
         tpl = (T / f"{kind}.html").read_text(encoding="utf-8")
         for th in themes:
-            ctx = Context(ds, narr, fmt, strings, icons, frags(ds), meta | {"theme": th, "kind": kind, "w": w, "h": h})
+            ctx = Context(ds, narr, fmt, strings, icons, frags(ds), meta | {"theme": th})
             html_out = od / f"{kind}-{th}.html"
             html_out.write_text(fill(tpl, ctx), encoding="utf-8", newline="\n")
             written.append(html_out)

@@ -1,8 +1,3 @@
-"""Shared helpers for git-wrapped: read-only git runner, config, identity, exclusions.
-
-Python stdlib only. Every external command goes through `validate_git_args` /
-`validate_cli_args` before it is executed; anything outside the allow-list raises.
-"""
 from __future__ import annotations
 
 import datetime as dt
@@ -22,17 +17,12 @@ TEMPLATES_DIR = SKILL_DIR / "templates"
 SCHEMA_VERSION = "2.0.0"
 GENERATOR_VERSION = "1.2.0"
 
-# --------------------------------------------------------------------------------------
-# Read-only allow-list
-# --------------------------------------------------------------------------------------
 
 ALLOWED_GIT_SUBCOMMANDS = frozenset({
     "log", "rev-list", "shortlog", "for-each-ref", "show", "cat-file", "ls-files",
     "ls-tree", "diff", "rev-parse", "config", "count-objects", "version",
 })
-# `-c key=value` overrides only for these keys (lower-case). They change output format,
-# never on-disk state.
-ALLOWED_GIT_C_KEYS = frozenset({
+FORMAT_ONLY_GIT_C_KEYS = frozenset({
     "core.quotepath", "log.showsignature", "color.ui", "core.commitgraph", "log.mailmap",
     "i18n.logoutputencoding", "core.pager",
 })
@@ -41,17 +31,15 @@ CONFIG_WRITE_FLAGS = frozenset({
     "--add", "--unset", "--unset-all", "--replace-all", "--edit", "-e", "--rename-section",
     "--remove-section", "--global", "--system", "--worktree", "--file", "-f", "--blob",
 })
-# Options that would write files or run external programs.
 FORBIDDEN_ARG_PREFIXES = ("--output", "--ext-diff", "--textconv", "--exec", "--upload-pack")
 DIFF_REQUIRED_FLAGS = frozenset({"--stat", "--numstat", "--shortstat", "--name-only", "--name-status"})
 
 
 class UnsafeCommand(ValueError):
-    """Raised when a command is not on the read-only allow-list."""
+    pass
 
 
 def validate_git_args(args: list[str]) -> str:
-    """Validate a git argv (without the leading 'git'). Returns the subcommand."""
     i = 0
     while i < len(args):
         a = args[i]
@@ -64,7 +52,7 @@ def validate_git_args(args: list[str]) -> str:
             if i + 1 >= len(args):
                 raise UnsafeCommand("-c without key=value")
             key = args[i + 1].split("=", 1)[0].lower()
-            if key not in ALLOWED_GIT_C_KEYS:
+            if key not in FORMAT_ONLY_GIT_C_KEYS:
                 raise UnsafeCommand(f"-c {key} is not allowed")
             i += 2
             continue
@@ -98,15 +86,12 @@ def validate_git_args(args: list[str]) -> str:
     return sub
 
 
-ALLOWED_CLI = {
-    # program: list of allowed argv prefixes
+ALLOWED_CLI_PREFIXES = {
     "gh": [["auth", "status"], ["api", "graphql"], ["api", "user"]],
     "glab": [["auth", "status"], ["api"]],
     "az": [["account", "show"], ["repos", "pr", "list"], ["extension", "show"]],
 }
-# Default install locations, for a CLI installed during this session (the PATH of an already
-# open terminal is not refreshed). `shutil.which` also resolves az.cmd on Windows.
-KNOWN_CLI_PATHS = {
+DEFAULT_CLI_INSTALL_PATHS = {
     "gh": [r"C:\Program Files\GitHub CLI\gh.exe", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"],
     "glab": [r"C:\Program Files\glab\glab.exe", r"C:\Program Files (x86)\glab\glab.exe",
              "/opt/homebrew/bin/glab", "/usr/local/bin/glab", "/usr/bin/glab"],
@@ -117,8 +102,9 @@ KNOWN_CLI_PATHS = {
 
 
 def find_cli(program: str) -> str | None:
-    return shutil.which(program) or next((p for p in KNOWN_CLI_PATHS.get(program, []) if Path(p).exists()), None)
-# `gh api repos/<owner>/<name>/commits/<sha> [--paginate]`: GET of one commit (files + line counts).
+    return shutil.which(program) or next((p for p in DEFAULT_CLI_INSTALL_PATHS.get(program, []) if Path(p).exists()), None)
+
+
 GH_COMMIT_DETAIL = re.compile(r"^repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/commits/[0-9a-f]{40}$")
 
 
@@ -126,7 +112,7 @@ def validate_cli_args(program: str, args: list[str]) -> None:
     is_commit_get = len(args) >= 2 and args[0] == "api" and GH_COMMIT_DETAIL.match(args[1])
     if program == "gh" and is_commit_get and all(a == "--paginate" for a in args[2:]):
         return
-    prefixes = ALLOWED_CLI.get(program)
+    prefixes = ALLOWED_CLI_PREFIXES.get(program)
     if prefixes is None:
         raise UnsafeCommand(f"{program} is not allowed")
     if not any(args[: len(p)] == p for p in prefixes):
@@ -146,20 +132,15 @@ def validate_cli_args(program: str, args: list[str]) -> None:
             raise UnsafeCommand("glab api with fields implies POST")
 
 
-# --------------------------------------------------------------------------------------
-# Runner with audit log
-# --------------------------------------------------------------------------------------
-
 GIT_GLOBAL = ["-c", "core.quotepath=false", "-c", "log.showSignature=false", "-c", "color.ui=never", "--no-pager"]
 GIT_ENV = {
     "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "PAGER": "cat",
     "LANG": "C", "LC_ALL": "C", "GIT_ASKPASS": "", "SSH_ASKPASS": "",
 }
+READ_CHUNK_BYTES = 1 << 16
 
 
 class Runner:
-    """Runs validated commands and keeps an audit trail of every invocation."""
-
     def __init__(self, git: str = "git"):
         self.git = git
         self.audit: list[dict] = []
@@ -185,7 +166,6 @@ class Runner:
 
     def git_stream(self, repo: str, args: list[str], sink, stdin_text: str | None = None,
                    on_chunk=None, label: str = "") -> tuple[int, str]:
-        """Stream stdout to `sink` (binary file) in 64 KiB chunks; optional per-chunk callback."""
         argv = self.git_argv(repo, args)
         t = time.perf_counter()
         p = subprocess.Popen([self.git] + argv, stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
@@ -200,7 +180,7 @@ class Runner:
                 finally:
                     p.stdin.close()
             threading.Thread(target=feed, daemon=True).start()
-        for chunk in iter(lambda: p.stdout.read(1 << 16), b""):
+        for chunk in iter(lambda: p.stdout.read(READ_CHUNK_BYTES), b""):
             sink.write(chunk)
             if on_chunk:
                 on_chunk(chunk)
@@ -234,10 +214,6 @@ class Runner:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
-# --------------------------------------------------------------------------------------
-# Config
-# --------------------------------------------------------------------------------------
-
 def load_ref(name: str):
     with open(REFS_DIR / name, encoding="utf-8") as f:
         return json.load(f)
@@ -245,7 +221,7 @@ def load_ref(name: str):
 
 DEFAULT_CONFIG = {
     "config_version": 1,
-    "period": None,  # {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD", "label": "2026"}
+    "period": None,
     "identity": {"emails": [], "names": []},
     "sources": {"scan": [], "depth": 3, "repos": [], "all_disks": False},
     "enrich": {"enabled": False, "platforms": ["github", "gitlab", "azure"], "remote_commits": True},
@@ -306,19 +282,14 @@ def out_dir(cfg: dict, base: Path | None = None) -> Path:
     return root / cfg["period"]["label"]
 
 
-# --------------------------------------------------------------------------------------
-# Period / identity / parsing helpers
-# --------------------------------------------------------------------------------------
-
 def since_arg(period: dict) -> str:
     d = dt.date.fromisoformat(period["start"]) - dt.timedelta(days=2)
     return d.isoformat()
 
 
-def in_period(author_iso: str, period: dict) -> bool:
-    """`author_iso` is %aI (author local time + offset); compare its local calendar date."""
-    day = author_iso[:10]
-    return period["start"] <= day <= period["end"]
+def in_period(iso: str, period: dict) -> bool:
+    local_day = iso[:10]
+    return period["start"] <= local_day <= period["end"]
 
 
 class Identity:
@@ -326,9 +297,8 @@ class Identity:
         self.emails = {e.strip().lower() for e in emails if e.strip()}
         self.names = {n.strip().lower() for n in names if n.strip()}
 
-    def matches(self, *pairs) -> bool:
-        """pairs: (name, email) tuples, e.g. mailmapped and raw."""
-        for name, email in pairs:
+    def matches(self, *name_email_pairs) -> bool:
+        for name, email in name_email_pairs:
             if email and email.strip().lower() in self.emails:
                 return True
             if name and name.strip().lower() in self.names:
@@ -343,7 +313,6 @@ META_FIELDS = ("hash", "parents", "name", "email", "raw_name", "raw_email", "aut
 
 
 def iter_records(chunks, sep=b"\x1e"):
-    """Yield complete records (bytes) split on `sep` from an iterable of byte chunks."""
     buf = b""
     for chunk in chunks:
         buf += chunk
@@ -358,7 +327,7 @@ def iter_records(chunks, sep=b"\x1e"):
 
 def iter_file_records(path: Path):
     with open(path, "rb") as f:
-        yield from iter_records(iter(lambda: f.read(1 << 16), b""))
+        yield from iter_records(iter(lambda: f.read(READ_CHUNK_BYTES), b""))
 
 
 def parse_meta_record(rec: bytes) -> dict | None:
@@ -381,14 +350,7 @@ def is_user_commit(rec: dict, identity: Identity) -> bool:
     return identity.matches((rec["name"], rec["email"]), (rec["raw_name"], rec["raw_email"]))
 
 
-# --------------------------------------------------------------------------------------
-# Exclusions
-# --------------------------------------------------------------------------------------
-
 class PathFilter:
-    """Gitignore-like subset: `dir/` = directory anywhere; pattern with '/' = full path glob
-    (supports **); otherwise basename glob. Case-insensitive."""
-
     def __init__(self, patterns):
         self.patterns = list(patterns)
         self.dirs, self.paths, self.names = set(), [], []
@@ -452,7 +414,6 @@ def unquote_path(p: str) -> str:
 
 
 def resolve_rename(path: str) -> str:
-    """'src/{old => new}/f.py' -> 'src/new/f.py'; 'a.py => b.py' -> 'b.py'."""
     m = _BRACE_RENAME.match(path)
     if m:
         pre, _old, new, post = m.groups()
@@ -462,17 +423,14 @@ def resolve_rename(path: str) -> str:
     return path
 
 
-# --------------------------------------------------------------------------------------
-# Remotes / platforms / slugs
-# --------------------------------------------------------------------------------------
-
 PLATFORM_LABELS = {"github": "GitHub", "gitlab": "GitLab", "bitbucket": "Bitbucket",
                    "azure": "Azure DevOps", "gitea": "Gitea", "codeberg": "Codeberg",
                    "other": "Git", "local": "Local"}
+REMOTE_SOURCE = "github-api"
+REMOTE_PATH_PREFIX = "~github/"
 
 
 def sanitize_remote(url: str) -> str:
-    """Strip credentials from https remotes."""
     return re.sub(r"^(\w+://)[^/@]+@", r"\1", url.strip())
 
 

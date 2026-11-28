@@ -1,10 +1,3 @@
-"""End-to-end tests on synthetic repos (temp dir only).
-
-  python -m unittest discover -s skills/git-wrapped/scripts/tests -v
-  KEEP_FIXTURE=1 ...   keeps the temp dir (outputs under <tmp>/work/out/2026/) for visual review.
-
-Expected values are derived by hand from the commit list in fixture.py.
-"""
 from __future__ import annotations
 
 import json
@@ -65,12 +58,11 @@ class Pipeline(unittest.TestCase):
         else:
             remove_tree(cls.tmp)
 
-    # ------------------------------------------------------------------ dataset exactness
     def test_totals(self):
         t = self.ds["totals"]
         self.assertEqual(t["commits"], 13)
         self.assertEqual(t["merges"], 1)
-        self.assertEqual(t["lines_added"], 6560)          # the 6000-line commit counts like any other
+        self.assertEqual(t["lines_added"], 6560, msg="the 6000-line commit counts like any other")
         self.assertEqual(t["lines_deleted"], 93)
         self.assertEqual(t["files_touched"], 10)
         self.assertEqual(t["repos_active"], 3)
@@ -92,7 +84,7 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(c["busiest_month"], {"month": "2026-03", "commits": 6})
         self.assertEqual(c["longest_break"], {"days": 198, "after": "2026-06-15", "before": "2026-12-31"})
         day = {d["date"]: d for d in c["days"]}
-        self.assertEqual(day["2026-01-01"]["count"], 1)   # 00:30+02:00 -> local date counts, not UTC
+        self.assertEqual(day["2026-01-01"]["count"], 1, msg="00:30+02:00: the local date counts, not UTC")
         self.assertEqual(day["2026-03-10"]["level"], 4)
         self.assertEqual(day["2026-01-02"]["level"], 2)
 
@@ -105,12 +97,12 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(t["weekend_pct"], 38.5)
         self.assertEqual(t["peak_hour"], 10)
         self.assertEqual(t["peak_weekday"], 1)
-        self.assertEqual(t["by_hour"][22], 1)            # 22:00-05:00 stays 22h local
+        self.assertEqual(t["by_hour"][22], 1, msg="22:00-05:00 stays 22h local")
         self.assertEqual(t["by_hour"][23], 2)
 
     def test_repos(self):
         repos = self.ds["repos"]
-        self.assertEqual((repos["count"], repos["private_hidden"]), (3, 2))   # beta (unknown) and gamma (local) hidden
+        self.assertEqual((repos["count"], repos["private_hidden"]), (3, 2), msg="beta (unknown) and gamma (local) are hidden")
         self.assertEqual([r["name"] for r in repos["top"]], ["alpha"])
         alpha = repos["top"][0]
         self.assertEqual((alpha["commits"], alpha["lines_added"], alpha["lines_deleted"]), (8, 6267, 92))
@@ -119,7 +111,7 @@ class Pipeline(unittest.TestCase):
     def test_languages(self):
         lg = self.ds["languages"]
         self.assertEqual([(l["name"], l["churn"]) for l in lg["top"]],
-                         [("Python", 6194), ("TypeScript", 160)])          # Go (beta) and Rust (gamma) are private
+                         [("Python", 6194), ("TypeScript", 160)], msg="Go (beta) and Rust (gamma) are private")
         self.assertEqual([l["share_pct"] for l in lg["top"]], [97.5, 2.5])
         self.assertEqual(lg["count"], 2)
         self.assertEqual([(l["name"], l["churn"]) for l in lg["other_types"]], [("Markdown", 5)])
@@ -127,13 +119,13 @@ class Pipeline(unittest.TestCase):
     def test_highlights(self):
         h = self.ds["highlights"]
         self.assertEqual(h["first_commit"]["subject"], "feat: add parser")
-        self.assertTrue(h["last_commit"]["subject"].startswith("feat: experiment in clone"))   # gamma's later one is private
+        self.assertTrue(h["last_commit"]["subject"].startswith("feat: experiment in clone"), msg="gamma's later commit is private")
         self.assertEqual((h["biggest_commit"]["subject"], h["biggest_commit"]["churn"]), ("vendor: import big dataset", 6000))
         self.assertEqual((h["biggest_cleanup"]["subject"], h["biggest_cleanup"]["lines_deleted"]), ("cleanup: remove legacy", 90))
         self.assertEqual({h[k]["repo"] for k in h}, {"alpha"})
         files = [(f["path"], f["commits"]) for f in self.ds["files"]["top"]]
-        self.assertEqual({f["repo"] for f in self.ds["files"]["top"]}, {"alpha"})   # private repos' files are left out
-        self.assertIn(("src/core/parser.py", 2), files)   # rename '{ => core}' resolved to the new path
+        self.assertEqual({f["repo"] for f in self.ds["files"]["top"]}, {"alpha"}, msg="private repos' files are left out")
+        self.assertIn(("src/core/parser.py", 2), files, msg="rename '{ => core}' resolves to the new path")
         self.assertNotIn("package-lock.json", [f[0] for f in files])
 
     def test_messages(self):
@@ -142,7 +134,7 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(m["conventional_pct"], 76.9)
         self.assertEqual(m["conventional_types"][0], {"type": "feat", "count": 5})
         self.assertEqual(m["fix_commits"], 3)
-        self.assertEqual(m["shortest"]["subject"], "feat: add parser")   # "wip" is in a private repo
+        self.assertEqual(m["shortest"]["subject"], "feat: add parser", msg="'wip' is in a private repo")
         self.assertTrue(m["longest"]["subject"].startswith("feat: experiment in clone"))
         self.assertEqual(m["top_words"][:2], [{"word": "add", "count": 2}, {"word": "parser", "count": 2}])
         self.assertNotIn("service", [w["word"] for w in m["top_words"]])
@@ -160,7 +152,7 @@ class Pipeline(unittest.TestCase):
         self.assertEqual([r["name"] for r in ds["repos"]["top"]], ["alpha", "beta", "gamma"])
         self.assertEqual([l["name"] for l in ds["languages"]["top"]], ["Python", "Go", "TypeScript", "Rust"])
         self.assertEqual((ds["files"]["top"][0]["path"], ds["files"]["top"][0]["commits"]), ("main.go", 3))
-        self.assertEqual(ds["totals"], self.ds["totals"])   # privacy never changes the aggregates
+        self.assertEqual(ds["totals"], self.ds["totals"], msg="privacy never changes the aggregates")
 
     def test_collaboration(self):
         c = self.ds["collaboration"]
@@ -195,7 +187,6 @@ class Pipeline(unittest.TestCase):
         self.assertNotIn(str(self.tmp), text)
         self.assertNotIn(str(self.tmp).replace("\\", "/"), text)
 
-    # ------------------------------------------------------------------ read-only guarantees
     def test_every_recorded_command_is_whitelisted(self):
         lines = (self.out / "raw" / "commands.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertGreater(len(lines), 10)
@@ -230,7 +221,6 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(out["identity_candidates"][0]["email"], "ana@example.com")
         self.assertIn("github", out["cli"])
 
-    # ------------------------------------------------------------------ render
     def _render(self, *extra, cfg=None, expect_rc=0):
         args = [sys.executable, str(SCRIPTS / "render.py"), "--config", str(cfg or self.cfg2026), *map(str, extra)]
         p = subprocess.run(args, capture_output=True, text=True, env=self.env, encoding="utf-8")
@@ -253,9 +243,9 @@ class Pipeline(unittest.TestCase):
             self.assertIsNone(re.search(r"\{[a-z_]+(\.[\w\[\]]+)+(\|\w+)?\}", text), name)
         html_report = (self.out / "report.html").read_text(encoding="utf-8")
         self.assertIn("acme/alpha", html_report)
-        self.assertNotIn("<script src", html_report)          # self-contained
+        self.assertNotIn("<script src", html_report, msg="the report is self-contained")
         self.assertNotIn("<link", html_report)
-        self.assertIn("13 commits en 3 repos", html_report)    # narrative placeholder resolved with dataset values
+        self.assertIn("13 commits en 3 repos", html_report, msg="narrative placeholders resolve to dataset values")
         md = (self.out / "report.md").read_text(encoding="utf-8")
         self.assertIn("```mermaid\nxychart-beta", md)
         self.assertIn("```mermaid\npie showData", md)
@@ -283,7 +273,7 @@ class Pipeline(unittest.TestCase):
                 path.write_text(json.dumps(n), encoding="utf-8")
                 self._render("--check", "--narrative", path, expect_rc=2)
         n = self._narrative()
-        n["tagline"]["text"] = "Hiciste 13 commits"                    # literal number: warning, error with --strict
+        n["tagline"]["text"] = "Hiciste 13 commits"
         path = self.tmp / "warn-narrative.json"
         path.write_text(json.dumps(n), encoding="utf-8")
         self.assertIn("literal digits", self._render("--check", "--narrative", path).stderr)
@@ -322,7 +312,6 @@ class Pipeline(unittest.TestCase):
         self.assertNotIn("\U0001f916", (outdir / "report.md").read_text(encoding="utf-8"))
 
     def test_github_contributions(self):
-        """With gh data the wrapped leads with total contributions; private PR details stay out."""
         raw = self.tmp / "gh-raw"
         shutil.copytree(self.out / "raw", raw)
         repo = lambda name, private: {"nameWithOwner": name, "isPrivate": private}
@@ -352,10 +341,10 @@ class Pipeline(unittest.TestCase):
                          [("commits", 20), ("prs", 3), ("reviews", 4), ("issues", 1), ("private", 5)])
         self.assertEqual((c["calendar"]["active_days"], c["calendar"]["longest_streak"]["days"], c["calendar"]["busiest_day"]["count"]), (3, 3, 5))
         levels = {d["date"]: d["level"] for d in c["calendar"]["days"]}
-        self.assertEqual((levels["2026-03-03"], levels["2026-03-01"]), (3, 2))   # GitHub's level wins; linear rule without it
+        self.assertEqual((levels["2026-03-03"], levels["2026-03-01"]), (3, 2), msg="GitHub's level wins; linear rule without it")
         p = c["prs"]
         self.assertEqual((p["opened"], p["merged"], p["merge_rate_pct"], p["median_hours_to_merge"]), (3, 2, 66.7, 25.0))
-        self.assertEqual((p["fastest"]["number"], p["fastest"]["hours"], p["slowest"]), (7, 2.0, None))   # private PR #9 not quoted
+        self.assertEqual((p["fastest"]["number"], p["fastest"]["hours"], p["slowest"]), (7, 2.0, None), msg="private PR #9 is not quoted")
         self.assertEqual((c["reviews"]["total"], c["reviews"]["per_pr"], c["reviews"]["approved"]), (4, 1.33, 3))
         self.assertEqual((c["repos"]["top"], c["repos"]["private_hidden"]),
                          ([{"name": "acme/alpha", "prs": 2, "merged": 1, "reviews": 3}], 1))
@@ -369,14 +358,14 @@ class Pipeline(unittest.TestCase):
         self.assertIn("Pull requests y reviews", report)
         self.assertIn("Add login", report)
         self.assertIn("3 PRs abiertas.", report)
-        self.assertIn("5 contribuciones · 2 de marzo", report)                 # heatmap follows GitHub's calendar
+        self.assertIn("5 contribuciones · 2 de marzo", report, msg="the heatmap follows GitHub's calendar")
         card = (outdir / "card-vertical-dark.html").read_text(encoding="utf-8")
         self.assertIn('<div class="tile hl"><svg', card)
         self.assertIn('style="--len:2">33</b><span>contribuciones</span>', card)
         md = (outdir / "report.md").read_text(encoding="utf-8")
         self.assertIn("| **33** |", md)
         self.assertIn("## 🔀 Pull requests y reviews", md)
-        self.assertNotIn("En la plataforma", md)                                 # GitHub already has its own section
+        self.assertNotIn("En la plataforma", md, msg="GitHub already has its own section")
         for name in ("report.html", "report.md", "card-vertical-dark.html"):
             text = (outdir / name).read_text(encoding="utf-8")
             for leak in ("Secret feature", "team/beta"):
@@ -398,8 +387,8 @@ class Pipeline(unittest.TestCase):
         md = (outdir / "report.md").read_text(encoding="utf-8")
         self.assertIn("Contribution calendar", md)
         self.assertIn("**6,560**", md)
-        self.assertLess(md.index("| Sunday |"), md.index("| Monday |"))        # US week starts on Sunday
-        self.assertIn('"12a", "1a"', md)                                         # 12-hour clock on the axis
+        self.assertLess(md.index("| Sunday |"), md.index("| Monday |"), msg="the US week starts on Sunday")
+        self.assertIn('"12a", "1a"', md, msg="12-hour clock on the axis")
         png = outdir / "card-horizontal-dark.png"
         if not extra:
             self.assertEqual(render.png_size(png), (1200, 630))
@@ -417,15 +406,15 @@ class Pipeline(unittest.TestCase):
         npath = cdir / "narrative.json"
         npath.write_text(json.dumps(n), encoding="utf-8")
         args = ("--dataset", self.out / "dataset.json", "--narrative", npath, "--out", cdir / "out", "--no-png")
-        with self.assertRaises(ValueError):
-            render.load_strings("fr", cdir)                                    # no translation yet
+        with self.assertRaises(ValueError, msg="no French translation yet"):
+            render.load_strings("fr", cdir)
 
         fr = json.loads((C.TEMPLATES_DIR / "i18n.json").read_text(encoding="utf-8"))["en"]
         fr["format"] = {"thousands": " ", "decimal": ",", "percent": "{n} %",
                         "date": "{d} {month}", "date_short": "{d} {mon}",
                         "week_start": "monday", "clock": "13h", "dir": "ltr"}
         fr["contributions"] = "Calendrier des contributions"
-        fr["yoy_title"] = "Comparé à l'année"                                  # drops {prev}
+        fr["yoy_title"] = "Comparé à l'année"
         (cdir / "i18n.fr.json").write_text(json.dumps(fr), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, r"yoy_title: must keep \{prev\}"):
             render.load_strings("fr", cdir)
@@ -443,22 +432,20 @@ class Pipeline(unittest.TestCase):
         self.assertIn("**6 560**", md)
         self.assertIn('<html lang="fr" dir="ltr"', (cdir / "out" / "report.html").read_text(encoding="utf-8"))
 
-        fr["format"]["dir"] = "rtl"                                            # what an Arabic or Hebrew file sets
+        fr["format"]["dir"] = "rtl"
         (cdir / "i18n.fr.json").write_text(json.dumps(fr), encoding="utf-8")
         self._render(*args, cfg=cpath)
         self.assertIn('dir="rtl"', (cdir / "out" / "report.html").read_text(encoding="utf-8"))
 
 
 class Remote(unittest.TestCase):
-    """GitHub commits missing locally are written as synthetic raw logs (no network: fake gh)."""
-
     class FakeRunner(C.Runner):
         def __init__(self, files):
             super().__init__()
             self.files = files
 
         def cli_json(self, program, args, label=""):
-            C.validate_cli_args(program, args)        # must stay on the read-only allow-list
+            C.validate_cli_args(program, args)
             self._record(program, args, 0, 0, label)
             return 0, {"files": self.files[args[1].rsplit("/", 1)[1]]}, ""
 
@@ -485,7 +472,7 @@ class Remote(unittest.TestCase):
             self.assertEqual(len(cos), 1)
             co = cos[0]
             self.assertEqual((co["project"], co["source"], co["user_commits_claimed"]), ("github.com/acme/web", "github-api", 2))
-            self.assertGreater(co["path"], "c:/users")                      # local clones keep claim priority
+            self.assertGreater(co["path"], "c:/users", msg="local clones keep claim priority")
             recs = [C.parse_meta_record(r) for r in C.iter_file_records(raw / co["meta_file"])]
             self.assertEqual([r["hash"] for r in recs], [new, merge])
             self.assertEqual(recs[0]["trailers"], ["Co-authored-by: Bob Builder <bob@example.com>"])
@@ -494,7 +481,7 @@ class Remote(unittest.TestCase):
             self.assertEqual(len(recs[1]["parents"]), 2)
             stats = parse_numstat(raw / co["numstat_file"], {new}, C.PathFilter(["package-lock.json"]))
             self.assertEqual(stats[new], [(10, 2, "src/app.ts", False)])
-            self.assertEqual([a["argv"][1] for a in runner.audit], [f"repos/acme/web/commits/{new}"])   # merges need no files
+            self.assertEqual([a["argv"][1] for a in runner.audit], [f"repos/acme/web/commits/{new}"], msg="merges need no files")
         finally:
             remove_tree(raw)
 
@@ -538,9 +525,9 @@ class Remote(unittest.TestCase):
             self.assertEqual(people, {
                 "7+carol@users.noreply.github.com": {"login": "Carol", "avatar_url": avatar.format(7), "avatar_file": "avatars/carol.png"},
                 "bob@example.com": {"login": "bob", "avatar_url": avatar.format(2), "avatar_file": "avatars/bob.png"}})
-            self.assertIn(f'object(oid:"{ana}")', runner.query)          # co-author resolved through the user's commit
-            self.assertIn('user(login:"carol")', runner.query)           # noreply: no commit lookup needed
-            self.assertNotIn(ci, runner.query)                             # bots are never looked up
+            self.assertIn(f'object(oid:"{ana}")', runner.query, msg="co-author resolved through the user's commit")
+            self.assertIn('user(login:"carol")', runner.query, msg="noreply email: no commit lookup needed")
+            self.assertNotIn(ci, runner.query, msg="bots are never looked up")
         finally:
             remove_tree(raw)
 
@@ -558,12 +545,12 @@ class Remote(unittest.TestCase):
             remove_tree(tmp)
 
     def test_gitlab_enrichment(self):
-        """Merge requests, reviews and issues from `glab api` (fake glab), counted within the period."""
         import build_dataset
         import enrich
         mr = lambda created, merged: {"created_at": created, "merged_at": merged, "state": "merged" if merged else "opened"}
-        pages = {"merge_requests?scope=created_by_me":                     # --paginate concatenates JSON arrays
-                     json.dumps([mr("2026-03-01T10:00:00Z", "2026-03-01T14:00:00Z")]) + json.dumps([mr("2026-05-01T10:00:00Z", None)]),
+        paginate_concatenated_arrays = (json.dumps([mr("2026-03-01T10:00:00Z", "2026-03-01T14:00:00Z")])
+                                        + json.dumps([mr("2026-05-01T10:00:00Z", None)]))
+        pages = {"merge_requests?scope=created_by_me": paginate_concatenated_arrays,
                  "merge_requests?scope=all": [{"updated_at": "2026-04-02T09:00:00Z"}, {"updated_at": "2027-01-03T09:00:00Z"}],
                  "issues?": [{"created_at": "2026-06-01T00:00:00Z"}]}
 

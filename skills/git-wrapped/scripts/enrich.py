@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""enrich.py - optional, read-only platform enrichment (gh / glab / az).
-
-Called by collect.py when `enrich.enabled` is true:
-  - github_viewer / github_remote_commits / write_remote_checkouts: commits that GitHub
-    attributes to the user in repos that are not cloned locally (or not up to date), written
-    as synthetic raw logs with the same format as `git log`, so build_dataset.py treats them
-    like any other checkout.
-  - fetch_avatar: profile picture for the cards (raw/avatar.<ext>).
-  - github_people: login and avatar of collaborators (raw/people.json, raw/avatars/).
-  - run: PRs, reviews, issues, contribution totals and repo visibility -> raw/enrich.json.
-Every call is validated by common.validate_cli_args (GraphQL queries only, GETs only).
-"""
 from __future__ import annotations
 
 import concurrent.futures as cf
@@ -50,21 +38,23 @@ HISTORY_FIELDS = ("pageInfo{hasNextPage endCursor} nodes{oid authoredDate commit
 HISTORY_BATCH = 25
 SAFE = re.compile(r"^[A-Za-z0-9_.-]+$")
 TRAILER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*:\s+\S")
-REMOTE_SOURCE = "github-api"
 AVATAR_MAX_BYTES = 2 * 1024 * 1024
 AVATAR_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
 AVATAR_HOST = "https://avatars.githubusercontent.com/"
 NOREPLY = re.compile(r"^(?:\d+\+)?([a-z0-9][a-z0-9-]*)@users\.noreply\.github\.com$")
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
-PEOPLE_MAX = 40       # collaborators resolved, by commit count (the report shows 8 per list)
+PEOPLE_RESOLVED_MAX = 40
 PEOPLE_BATCH = 40
+VISIBILITY_BATCH = 50
+CONTRIBUTIONS_MAX_SPAN_DAYS = 364
+UTC_BOUNDS_MARGIN = dt.timedelta(days=1)
 
 
 def _year_chunks(start: str, end: str):
     s = dt.date.fromisoformat(start)
     e = dt.date.fromisoformat(end)
     while s <= e:
-        nxt = min(e, s + dt.timedelta(days=364))  # contributionsCollection spans at most one year
+        nxt = min(e, s + dt.timedelta(days=CONTRIBUTIONS_MAX_SPAN_DAYS))
         yield s.isoformat() + "T00:00:00Z", nxt.isoformat() + "T23:59:59Z"
         s = nxt + dt.timedelta(days=1)
 
@@ -74,12 +64,9 @@ def _graphql(runner: C.Runner, query: str, label: str, **variables):
     for k, v in variables.items():
         if v is not None:
             argv += ["-f", f"{k}={v}"]
-    rc, data, err = runner.cli_json("gh", argv, label)
-    # gh exits non-zero when the response has `errors`, but partial `data` is still usable
+    _, data, err = runner.cli_json("gh", argv, label)
     return (data.get("data") if isinstance(data, dict) else None), err
 
-
-# ----------------------------------------------------------------------------- GitHub profile
 
 def github_viewer(runner: C.Runner) -> dict | None:
     data, _ = _graphql(runner, GH_VIEWER, "enrich:github-viewer")
@@ -87,17 +74,13 @@ def github_viewer(runner: C.Runner) -> dict | None:
     return v if v and v.get("login") else None
 
 
-# ----------------------------------------------------------------------------- remote commits
-
 def _utc_bounds(period: dict) -> tuple[str, str]:
-    """One-day margin on both sides: the exact filter (author's local date) is applied later."""
-    s = dt.date.fromisoformat(period["start"]) - dt.timedelta(days=1)
-    e = dt.date.fromisoformat(period["end"]) + dt.timedelta(days=1)
+    s = dt.date.fromisoformat(period["start"]) - UTC_BOUNDS_MARGIN
+    e = dt.date.fromisoformat(period["end"]) + UTC_BOUNDS_MARGIN
     return s.isoformat() + "T00:00:00Z", e.isoformat() + "T23:59:59Z"
 
 
 def _active_repos(runner: C.Runner, since: str, warnings) -> list[str]:
-    """owner/name of every repo the user can read that was pushed to after `since`."""
     found, cursor = set(), None
     while True:
         data, err = _graphql(runner, GH_REPOS, "remote:repos", c=cursor)
@@ -107,8 +90,9 @@ def _active_repos(runner: C.Runner, since: str, warnings) -> list[str]:
             break
         recent = [n for n in conn["nodes"] if (n.get("pushedAt") or "") >= since]
         found.update(n["nameWithOwner"] for n in recent)
-        if len(recent) < len(conn["nodes"]) or not conn["pageInfo"]["hasNextPage"]:
-            break  # ordered by push date: everything after this is older
+        reached_older_pushes = len(recent) < len(conn["nodes"])
+        if reached_older_pushes or not conn["pageInfo"]["hasNextPage"]:
+            break
         cursor = conn["pageInfo"]["endCursor"]
     data, _ = _graphql(runner, GH_CONTRIBUTED, "remote:contributed")
     for n in (((data or {}).get("viewer") or {}).get("repositoriesContributedTo") or {}).get("nodes") or []:
@@ -128,8 +112,6 @@ def _history_query(batch) -> str:
 
 
 def github_remote_commits(runner: C.Runner, viewer: dict, period: dict, excluded, warnings) -> dict:
-    """Commits on the default branch that GitHub attributes to the user (any of their verified
-    emails), in every repo they can read. `excluded(owner, name)` applies exclude.repos."""
     since, until = _utc_bounds(period)
     repos = [r for r in _active_repos(runner, since, warnings) if not excluded(*r.split("/"))]
     pending = [(r, None) for r in repos]
@@ -155,7 +137,6 @@ def github_remote_commits(runner: C.Runner, viewer: dict, period: dict, excluded
 
 
 def remote_identity_emails(viewer: dict, remote: dict | None) -> list[str]:
-    """Emails GitHub attributes to the user: its noreply aliases plus every author email seen."""
     login = viewer["login"].lower()
     emails = {f"{login}@users.noreply.github.com"}
     m = re.search(r"/u/(\d+)", viewer.get("avatarUrl") or "")
@@ -165,8 +146,7 @@ def remote_identity_emails(viewer: dict, remote: dict | None) -> list[str]:
     return sorted(emails)
 
 
-def _local_iso(utc: str) -> str:
-    """The API drops the commit's own UTC offset; use this machine's time zone (DST-aware)."""
+def _to_machine_tz(utc: str) -> str:
     return dt.datetime.fromisoformat(utc.replace("Z", "+00:00")).astimezone().isoformat(timespec="seconds")
 
 
@@ -185,7 +165,7 @@ def _clean(s: str) -> str:
 def _meta_record(c: dict) -> bytes:
     msg = _clean(c["message"].replace("\r\n", "\n"))
     fields = [c["oid"], " ".join(c["parents"]), _clean(c["name"]), c["email"], _clean(c["name"]), c["email"],
-              _local_iso(c["authored"]), _local_iso(c["committed"]), "\x1d".join(_trailers(msg)), msg + "\n"]
+              _to_machine_tz(c["authored"]), _to_machine_tz(c["committed"]), "\x1d".join(_trailers(msg)), msg + "\n"]
     return ("\x1e" + "\x1f".join(fields)).encode("utf-8")
 
 
@@ -205,9 +185,6 @@ def _commit_files(runner: C.Runner, repo: str, oid: str):
 
 def write_remote_checkouts(runner: C.Runner, remote: dict, local_hashes: set[str], raw: Path, used_slugs: set[str],
                            workers: int, warnings) -> list[dict]:
-    """Write <slug>.meta.log / .numstat.log for the commits no local checkout has. Returns
-    pseudo-checkouts for the manifest; their path sorts after any real path, so a local clone
-    of the same project keeps priority in the claim order."""
     by_repo, seen = defaultdict(list), set()
     for c in sorted(remote["commits"], key=lambda c: (c["repo"].lower(), c["oid"])):
         if c["oid"] in local_hashes or c["oid"] in seen:
@@ -237,18 +214,15 @@ def write_remote_checkouts(runner: C.Runner, remote: dict, local_hashes: set[str
                         files = []
                     fn.write(_numstat_record(c["oid"], files))
         url = f"https://github.com/{repo}"
-        checkouts.append({"slug": slug, "name": name, "project": f"github.com/{repo}".lower(), "path": f"~github/{repo}",
+        checkouts.append({"slug": slug, "name": name, "project": f"github.com/{repo}".lower(), "path": C.REMOTE_PATH_PREFIX + repo,
                           "remote": url, "platform": "github", "host": "github.com", "owner": owner,
                           "meta_records": len(by_repo[repo]), "user_commits_seen": len(by_repo[repo]),
                           "user_commits_claimed": len(by_repo[repo]), "meta_file": meta.name, "numstat_file": numstat.name,
-                          "source": REMOTE_SOURCE})
+                          "source": C.REMOTE_SOURCE})
     return checkouts
 
 
-# ----------------------------------------------------------------------------- avatar
-
 def fetch_avatar(source, viewer: dict | None, raw: Path, base: Path, warnings) -> dict:
-    """source: None/"auto" = GitHub avatar when available, false = none, a path or an https URL."""
     if source is False:
         return {}
     if source in (None, "auto"):
@@ -265,13 +239,12 @@ def fetch_avatar(source, viewer: dict | None, raw: Path, base: Path, warnings) -
             raise ValueError("not a supported image (png, jpg, gif, webp; max 2 MiB)")
         shutil.copyfile(p, raw / f"avatar.{ext}")
         return {"avatar_file": f"avatar.{ext}", "avatar_url": None}
-    except Exception as e:  # the avatar is cosmetic: fall back to initials
+    except Exception as e:
         warnings.append(f"avatar not available ({e}); using initials")
         return {}
 
 
 def _download_image(url: str, dest: Path) -> str:
-    """Write `dest`.<ext> from an https image URL; returns the file name."""
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "git-wrapped"}), timeout=20) as r:
         ext = AVATAR_TYPES.get(r.headers.get_content_type())
         body = r.read(AVATAR_MAX_BYTES + 1)
@@ -282,11 +255,7 @@ def _download_image(url: str, dest: Path) -> str:
     return out.name
 
 
-# ----------------------------------------------------------------------------- collaborators' avatars
-
 def _people_candidates(raw: Path, checkouts, identity: C.Identity, period: dict):
-    """Other authors and co-authors in the period, keyed by (mailmapped) email like the dataset.
-    Returns (commit counts, {email: (owner/name, oid, email as GitHub sees it)}) for GitHub repos."""
     count, sample = Counter(), {}
     for c in checkouts:
         path = raw / c["meta_file"]
@@ -326,12 +295,9 @@ def _people_query(jobs) -> str:
 
 
 def github_people(runner: C.Runner, raw: Path, checkouts, identity: C.Identity, period: dict, workers: int, warnings) -> str:
-    """GitHub login and avatar of the most active collaborators -> raw/people.json and raw/avatars/.
-    noreply emails name the login; any other email is resolved through one of its commits, using
-    the same attribution GitHub applies (Commit.authors also lists co-authors)."""
     count, sample = _people_candidates(raw, checkouts, identity, period)
     jobs, keys = [], []
-    for key in sorted(count, key=lambda k: (-count[k], k))[:PEOPLE_MAX]:
+    for key in sorted(count, key=lambda k: (-count[k], k))[:PEOPLE_RESOLVED_MAX]:
         m = NOREPLY.match(key)
         if m:
             jobs.append(("user", m.group(1), None))
@@ -369,8 +335,6 @@ def github_people(runner: C.Runner, raw: Path, checkouts, identity: C.Identity, 
     C.write_json(raw / "people.json", {k: v | {"avatar_file": files.get(v["login"].lower())} for k, v in sorted(found.items())})
     return "people.json"
 
-
-# ----------------------------------------------------------------------------- PRs, reviews, issues
 
 def github(runner: C.Runner, period, checkouts, warnings, viewer=None):
     viewer = viewer or github_viewer(runner)
@@ -410,19 +374,24 @@ def github(runner: C.Runner, period, checkouts, warnings, viewer=None):
             first = False
             if all(done.values()):
                 break
-    # repo visibility (aliased batch query)
+    res["visibility"] = _github_visibility(runner, checkouts)
+    return res
+
+
+def _github_visibility(runner: C.Runner, checkouts) -> dict:
+    visibility = {}
     gh_repos = sorted({(c["owner"], c["name"]) for c in checkouts if c["platform"] == "github" and c.get("owner")})
     gh_repos = [(o, n) for o, n in gh_repos if SAFE.match(o) and SAFE.match(n)]
-    for i in range(0, len(gh_repos), 50):
-        batch = gh_repos[i:i + 50]
+    for i in range(0, len(gh_repos), VISIBILITY_BATCH):
+        batch = gh_repos[i:i + VISIBILITY_BATCH]
         q = "query{" + " ".join(f'r{j}: repository(owner:"{o}",name:"{n}"){{nameWithOwner isPrivate}}' for j, (o, n) in enumerate(batch)) + "}"
         data, _ = _graphql(runner, q, "enrich:github-visibility")
         if data:
             for j, (o, n) in enumerate(batch):
                 node = data.get(f"r{j}")
                 if node:
-                    res["visibility"][f"{o}/{n}".lower()] = "private" if node["isPrivate"] else "public"
-    return res
+                    visibility[f"{o}/{n}".lower()] = "private" if node["isPrivate"] else "public"
+    return visibility
 
 
 def _multi_json(text):

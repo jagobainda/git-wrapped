@@ -1,14 +1,4 @@
 #!/usr/bin/env python3
-"""collect.py - discover Git repos and run the read-only queries decided in references/git-queries.md.
-
-  python collect.py candidates --scan DIR [--scan DIR2] [--depth 3] [--repo PATH] [--since YYYY-MM-DD]
-      -> JSON on stdout: repos found, identity candidates, authenticated platform CLIs.
-  python collect.py run --config wrapped.config.json
-      -> out/<label>/raw/: <slug>.meta.log, <slug>.numstat.log, manifest.json, commands.jsonl
-         (+ enrich.json, avatar.<ext>, people.json + avatars/ and gh-*.log for GitHub commits not present locally)
-
-Never modifies any repository: every git call is checked against common.validate_git_args.
-"""
 from __future__ import annotations
 
 import argparse
@@ -26,11 +16,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C  # noqa: E402
 
+USAGE = """collect.py - discover Git repos and run the read-only queries decided in references/git-queries.md.
+
+  python collect.py candidates --scan DIR [--scan DIR2] [--depth 3] [--repo PATH] [--since YYYY-MM-DD]
+      -> JSON on stdout: repos found, identity candidates, authenticated platform CLIs.
+  python collect.py run --config wrapped.config.json
+      -> out/<label>/raw/: <slug>.meta.log, <slug>.numstat.log, manifest.json, commands.jsonl
+         (+ enrich.json, avatar.<ext>, people.json + avatars/ and gh-*.log for GitHub commits not present locally)
+
+Never modifies any repository: every git call is checked against common.validate_git_args.
+"""
+
 SKIP_DIRS = {"node_modules", ".venv", "venv", "vendor", "dist", "build", "target", "__pycache__",
              ".cache", ".idea", ".vs", ".gradle", "bin", "obj", ".next", ".terraform", "AppData",
              "$RECYCLE.BIN", "Library", ".Trash", "site-packages"}
-# Whole-disk scan only: operating-system folders at the top of a disk, and tool caches full of
-# third-party clones (scoop buckets, cargo/go module checkouts...).
 DISK_ROOT_SKIP = {"windows", "windows.old", "program files", "program files (x86)", "programdata", "$recycle.bin",
                   "system volume information", "recovery", "perflogs", "msocache", "$windows.~bt", "$windows.~ws",
                   "$winreagent", "proc", "sys", "dev", "run", "tmp", "snap", "boot", "bin", "sbin", "lib", "lib32",
@@ -38,16 +37,14 @@ DISK_ROOT_SKIP = {"windows", "windows.old", "program files", "program files (x86
 CACHE_SKIP = {".cargo", ".rustup", ".npm", ".nuget", ".m2", ".pnpm-store", ".yarn", ".gem", ".pyenv", ".nvm",
               ".conda", "scoop", ".vscode", ".vscode-server", ".cursor", ".local"}
 REFS = ["--branches", "--remotes", "--tags"]
+DRIVE_REMOVABLE, DRIVE_FIXED = 2, 3
 
 
 def default_workers(cfg_workers=None) -> int:
     return cfg_workers or min(8, os.cpu_count() or 4)
 
 
-# ----------------------------------------------------------------------------- discovery
-
 def _walk(path: Path, level: int, depth: int | None, found: list[Path], skip=frozenset(), stop_at_repo=False):
-    """depth=None: unlimited. stop_at_repo: do not look for nested repos inside a repo."""
     try:
         if (path / ".git").exists():
             found.append(path)
@@ -67,17 +64,15 @@ def _walk(path: Path, level: int, depth: int | None, found: list[Path], skip=fro
 
 
 def disk_roots() -> list[Path]:
-    """Local disks: fixed and removable drives on Windows, `/` elsewhere (includes /Volumes, /mnt...)."""
     if os.name != "nt":
         return [Path("/")]
     import ctypes
     k32, mask = ctypes.windll.kernel32, ctypes.windll.kernel32.GetLogicalDrives()
     drives = [f"{chr(65 + i)}:\\" for i in range(26) if mask >> i & 1]
-    return [Path(d) for d in drives if k32.GetDriveTypeW(d) in (2, 3)]  # 2 removable, 3 fixed; skips network/CD
+    return [Path(d) for d in drives if k32.GetDriveTypeW(d) in (DRIVE_REMOVABLE, DRIVE_FIXED)]
 
 
 def scan_all_disks(workers: int) -> list[Path]:
-    """Every repo on every local disk. Parallel per top-level folder; does not enter repos."""
     tops, found = [], []
     for root in disk_roots():
         if (root / ".git").exists():
@@ -142,31 +137,26 @@ def discover(scan: list[str], depth: int, explicit: list[str], runner: C.Runner,
     uniq = sorted({os.path.normcase(str(p)): p for p in found}.values(), key=lambda p: str(p).lower())
     with cf.ThreadPoolExecutor(workers) as ex:
         results = list(ex.map(inspect, uniq))
-    repos, seen_common = [], set()
+    repos, listed_common_dirs = [], set()
     for p, info, err in results:
         if info is None:
             warnings.append(f"skipped {p.name}: {err}")
             continue
-        key = os.path.normcase(os.path.normpath(info["common_dir"]))
-        if key in seen_common:  # worktree of an already-listed repo
+        common_dir = os.path.normcase(os.path.normpath(info["common_dir"]))
+        is_worktree_of_listed_repo = common_dir in listed_common_dirs
+        if is_worktree_of_listed_repo:
             continue
-        seen_common.add(key)
+        listed_common_dirs.add(common_dir)
         remote = C.parse_remote(info["remote_url"])
         top = Path(info["toplevel"])
         name = remote["name"] or top.name
         project = (f"{remote['host']}/{remote['owner']}/{remote['name']}".lower()
-                   if remote["platform"] != "local" and remote["name"] else "local:" + key)
+                   if remote["platform"] != "local" and remote["name"] else "local:" + common_dir)
         base_slug = C.slugify(f"{remote['owner']}-{remote['name']}" if remote["owner"] and remote["platform"] != "local" else name)
         repos.append({"path": str(top), "name": name, "slug": base_slug, "project": project,
                       "remote": remote["url"], "platform": remote["platform"], "host": remote["host"],
                       "owner": remote["owner"], "has_head": info["has_head"]})
-    # stable unique slugs
-    repos.sort(key=lambda r: (r["slug"], r["path"].lower()))
-    counts: Counter = Counter()
-    for r in repos:
-        counts[r["slug"]] += 1
-        if counts[r["slug"]] > 1:
-            r["slug"] = f"{r['slug']}-{counts[r['slug']]}"
+    _make_slugs_unique(repos)
     kept = []
     for r in repos:
         if _excluded_repo(r, exclude):
@@ -176,11 +166,18 @@ def discover(scan: list[str], depth: int, explicit: list[str], runner: C.Runner,
     return kept
 
 
+def _make_slugs_unique(repos: list[dict]) -> None:
+    repos.sort(key=lambda r: (r["slug"], r["path"].lower()))
+    counts: Counter = Counter()
+    for r in repos:
+        counts[r["slug"]] += 1
+        if counts[r["slug"]] > 1:
+            r["slug"] = f"{r['slug']}-{counts[r['slug']]}"
+
+
 def revs(repo: dict) -> list[str]:
     return REFS + (["HEAD"] if repo["has_head"] else [])
 
-
-# ----------------------------------------------------------------------------- candidates
 
 def cmd_candidates(args):
     runner = C.Runner()
@@ -255,14 +252,13 @@ def cli_status(runner: C.Runner, platforms=None) -> dict:
         status[plat] = {"cli": prog, "installed": installed, "authenticated": rc == 0}
         if platforms is not None:
             status[plat]["repos"] = platforms.get(plat, 0)
-    if status["azure"]["authenticated"]:  # `az repos` lives in the azure-devops extension
+    if status["azure"]["authenticated"]:
         rc = runner.cli_json("az", ["extension", "show", "--name", "azure-devops"], "cli-status")[0]
         status["azure"]["devops_extension"] = rc == 0
     return status
 
 
 def cmd_preflight(_args):
-    """Fast check before any question: git, platform CLIs and package managers. No scanning."""
     runner = C.Runner()
     try:
         rc, out, _ = runner.git_text(None, ["version"], "preflight")
@@ -276,11 +272,7 @@ def cmd_preflight(_args):
     sys.stdout.write("\n")
 
 
-# ----------------------------------------------------------------------------- run
-
 class MetaScanner:
-    """Incrementally parses pass-1 output to pick the user's non-merge commits in the period."""
-
     def __init__(self, identity: C.Identity, period: dict):
         self.identity, self.period = identity, period
         self.buf = b""
@@ -327,28 +319,25 @@ def cmd_run(args):
                      cfg["exclude"]["repos"], warnings, src.get("all_disks", False))
     since = C.since_arg(period)
 
-    # GitHub: profile and commits it attributes to the user, before pass 1 so that every email
-    # GitHub links to the account also counts as the user's in the local repos.
     import enrich
     github_on = cfg["enrich"]["enabled"] and "github" in (cfg["enrich"].get("platforms") or [])
     viewer = enrich.github_viewer(runner) if github_on else None
-    remote, extra_emails = None, []
+    remote, github_emails = None, []
     if github_on and viewer:
         if cfg["enrich"].get("remote_commits", True):
             def excluded(owner, name):
-                info = {"name": name, "slug": C.slugify(f"{owner}-{name}"), "path": f"~github/{owner}/{name}",
+                info = {"name": name, "slug": C.slugify(f"{owner}-{name}"), "path": f"{C.REMOTE_PATH_PREFIX}{owner}/{name}",
                         "remote": f"https://github.com/{owner}/{name}"}
                 return _excluded_repo(info, cfg["exclude"]["repos"])
             remote = enrich.github_remote_commits(runner, viewer, period, excluded, warnings)
-        extra_emails = [e for e in enrich.remote_identity_emails(viewer, remote)
-                        if e not in {x.lower() for x in cfg["identity"]["emails"]}]
+        github_emails = [e for e in enrich.remote_identity_emails(viewer, remote)
+                         if e not in {x.lower() for x in cfg["identity"]["emails"]}]
     elif github_on:
         warnings.append("github enrichment skipped: gh is not authenticated")
-    identity = C.Identity(cfg["identity"]["emails"] + extra_emails, cfg["identity"]["names"])
+    identity = C.Identity(cfg["identity"]["emails"] + github_emails, cfg["identity"]["names"])
     if not repos and not remote:
         print("No repositories found.", file=sys.stderr)
 
-    # Pass 1: metadata for every author (streamed to raw + scanned for user hashes)
     def pass1(r):
         scanner = MetaScanner(identity, period)
         path = raw / f"{r['slug']}.meta.log"
@@ -361,11 +350,10 @@ def cmd_run(args):
     with cf.ThreadPoolExecutor(workers) as ex:
         p1 = list(ex.map(pass1, repos))
 
-    # Deterministic claim of user hashes: order by (project, path)
-    order = sorted(p1, key=lambda t: (t[0]["project"], t[0]["path"].lower()))
+    in_claim_order = sorted(p1, key=lambda t: (t[0]["project"], t[0]["path"].lower()))
     claimed: set[str] = set()
     plan = []
-    for r, rc, err, sc in order:
+    for r, rc, err, sc in in_claim_order:
         if rc != 0:
             msg = (err.strip().splitlines() or ["git log failed"])[-1]
             if "does not have any commits" not in msg:
@@ -376,7 +364,7 @@ def cmd_run(args):
         r["user_commits_seen"] = len(sc.user_hashes)
         r["user_commits_claimed"] = len(mine)
         plan.append((r, mine))
-    local_hashes = set().union(*(sc.all_hashes for *_, sc in order)) if order else set()
+    local_hashes = set().union(*(sc.all_hashes for *_, sc in in_claim_order)) if in_claim_order else set()
 
     pathspecs = C.PathFilter(cfg["exclude"]["paths"]).pathspecs()
 
@@ -405,7 +393,7 @@ def cmd_run(args):
         "period": period,
         "since_arg": since,
         "identity": cfg["identity"],
-        "identity_extra_emails": extra_emails,
+        "identity_extra_emails": github_emails,
         "profile": {"login": viewer["login"] if viewer else None}
                    | enrich.fetch_avatar(cfg.get("avatar"), viewer, raw, base, warnings),
         "exclude": cfg["exclude"],
@@ -431,7 +419,7 @@ def cmd_run(args):
     total_seen = sum(r["user_commits_seen"] for r, _ in plan)
     print(json.dumps({"out": str(out), "checkouts": len(plan), "user_commits": len(claimed),
                       "duplicates_skipped": total_seen - len(claimed), "remote": manifest["remote"],
-                      "identity_extra_emails": extra_emails, "avatar": bool(manifest["profile"].get("avatar_file")),
+                      "identity_extra_emails": github_emails, "avatar": bool(manifest["profile"].get("avatar_file")),
                       "commands": len(runner.audit), "warnings": warnings}, ensure_ascii=False, indent=2))
 
 
@@ -444,7 +432,7 @@ def _audit_ok(argv):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=USAGE, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("candidates", help="list repos and identity candidates (for the interactive setup)")
     sub.add_parser("preflight", help="check git, gh/az/glab (installed, logged in) and package managers")

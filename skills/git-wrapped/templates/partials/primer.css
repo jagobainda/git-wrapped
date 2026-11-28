@@ -1,5 +1,3 @@
-/* Primer tokens (github.com light / dark) shared by every template. System fonts only, no network.
-   Theme: data-theme="light" | "dark" | "auto" sets color-scheme, and light-dark() picks the value. */
 :root { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="auto"] { color-scheme: light dark; }
@@ -24,8 +22,8 @@
 html, body { margin: 0; padding: 0; }
 body { background: var(--bg); color: var(--fg); font-family: var(--font); -webkit-font-smoothing: antialiased; }
 .mono { font-family: var(--mono); }
-.hidden { display: none !important; }   /* meta.hide.* toggles optional blocks */
-svg { direction: ltr; }                  /* charts keep their axes and labels left to right in RTL languages */
+.hidden { display: none !important; }
+svg { direction: ltr; }
 .muted { color: var(--fg-muted); }
 .ico { width: 1em; height: 1em; display: inline-block; vertical-align: -0.125em; flex: none; }
 .hm .l0 { fill: var(--hm-0); } .hm .l1 { fill: var(--hm-1); } .hm .l2 { fill: var(--hm-2); }
@@ -38,18 +36,14 @@ svg { direction: ltr; }                  /* charts keep their axes and labels le
 .chart .bar.peak { fill: var(--hm-4); }
 .chart .grid { stroke: var(--border-muted); stroke-width: 1; }
 .chart .dot { fill: var(--hm-3); }
-/* Avatars: photo or identicon, always a circle with GitHub's hairline ring. */
 .avatar { display: inline-block; flex: none; border-radius: 50%; overflow: hidden; background: var(--bg-emphasis);
   box-shadow: 0 0 0 1px var(--border-muted); }
 .avatar img, .avatar svg { width: 100%; height: 100%; display: block; object-fit: cover; }
-/* Label (like the "Public" pill on a repo). */
 .badge { display: inline-flex; align-items: center; gap: .4em; border: 1px solid var(--border); border-radius: 2em;
   padding: .15em .7em; font-size: .85em; font-weight: 500; line-height: 1.5; color: var(--fg-muted); white-space: nowrap; }
 .badge .ico { color: var(--fg-muted); }
-/* Stat tiles: the figure takes --num-size, or less when --len (characters, set by frag.num) would not fit the tile. */
 .tile { container-type: inline-size; }
 .tile b { white-space: nowrap; font-size: min(var(--num-size, 1em), calc(100cqi / (var(--len, 1) * .6))); }
-/* Language bar + legend, as in a repo sidebar. */
 .langbar { display: flex; height: 8px; border-radius: 6px; overflow: hidden; gap: 2px; }
 .langbar span { display: block; height: 100%; }
 .legend { display: flex; flex-wrap: wrap; gap: .35em 1.1em; margin: .75em 0 0; padding: 0; list-style: none; }

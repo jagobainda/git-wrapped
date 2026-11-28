@@ -1,10 +1,3 @@
-"""Synthetic fixture repos for the tests (created ONLY inside a temporary directory).
-
-Commits are written with `git fast-import`, so dates, offsets, authors, trailers and file
-contents are exact and hashes are reproducible. This helper is test scaffolding: it is the
-only code in the skill that creates repositories, and it never touches a path outside the
-temp root it is given. Expected values derived from this spec live in test_pipeline.py.
-"""
 from __future__ import annotations
 
 import datetime as dt
@@ -14,7 +7,7 @@ import sys
 from pathlib import Path
 
 ANA = ("Ana Dev", "ana@example.com")
-ANA_WORK = ("Ana Dev", "ana@work.example")      # mapped to ANA by alpha/.mailmap
+ANA_WORK = ("Ana Dev", "ana@work.example")
 ALICE = ("Alice Smith", "alice@example.com")
 BOB = ("Bob Builder", "bob@example.com")
 CAROL = ("Carol Jones", "carol@example.com")
@@ -29,7 +22,6 @@ def L(prefix: str, n: int, start: int = 0) -> list[str]:
 
 
 def remove_tree(path: Path) -> None:
-    """rmtree that also removes git's read-only pack files on Windows."""
     import shutil
     import stat
 
@@ -44,7 +36,6 @@ def remove_tree(path: Path) -> None:
 
 
 def isolated_env(root: Path) -> dict:
-    """Environment that ignores the developer's global/system git config."""
     cfg = root / "empty.gitconfig"
     cfg.write_text("[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n", encoding="utf-8")
     return dict(os.environ, GIT_CONFIG_GLOBAL=str(cfg), GIT_CONFIG_NOSYSTEM="1",
@@ -72,8 +63,6 @@ class Repo:
                        stdout=subprocess.DEVNULL)
 
     def commit(self, who, date, msg, ops=(), branch="main", parents=None, committer_date=None, trailers=()):
-        """ops: ('w', path, lines|bytes) write/replace, ('a', path, lines) append, ('t', path, n) truncate n
-        lines from the end, ('d', path) delete, ('r', old, new) rename."""
         self.mark += 1
         body = msg.strip("\n") + "\n"
         if trailers:
@@ -128,7 +117,6 @@ def build_fixture(root: Path) -> dict:
         subprocess.run(["git", "init", "-q", "--initial-branch=main", str(p)], check=True, env=env)
         return Repo(p, env)
 
-    # ---------------------------------------------------------------- alpha (GitHub)
     a = init("alpha")
     a.commit(ANA, "2025-12-31T23:30:00+01:00", "chore: init project",
              [("w", "README.md", L("readme", 10)), ("w", ".mailmap", ["Ana Dev <ana@example.com> <ana@work.example>"])])
@@ -155,7 +143,6 @@ def build_fixture(root: Path) -> dict:
     a.git("remote", "add", "origin", "https://github.com/acme/alpha.git")
     a.git("reset", "-q", "--hard", "main")
 
-    # ---------------------------------------------------------------- beta (GitLab)
     b = init("beta")
     b.commit(ANA, "2026-03-07T22:00:00-05:00", "feat: initial go service", [("w", "main.go", L("go", 200))])
     b.commit(ANA, "2026-03-08T02:30:00-05:00", "fix: typo", [("t", "main.go", 1), ("a", "main.go", ["typo fixed"])])
@@ -167,7 +154,6 @@ def build_fixture(root: Path) -> dict:
     b.git("remote", "add", "origin", "git@gitlab.com:team/beta.git")
     b.git("reset", "-q", "--hard", "main")
 
-    # ---------------------------------------------------------------- alpha clone (same remote, extra branch)
     clone = repos / "alpha-clone"
     subprocess.run(["git", "clone", "-q", str(repos / "alpha"), str(clone)], check=True, env=env)
     c = Repo(clone, env)
@@ -177,7 +163,6 @@ def build_fixture(root: Path) -> dict:
              [("w", "exp.py", L("exp", 7))], branch="local-exp", parents=["refs/heads/main^0"])
     c.flush()
 
-    # ---------------------------------------------------------------- gamma (local only, nested one level deeper)
     g = Repo(repos / "nested" / "gamma", env)
     (repos / "nested").mkdir(exist_ok=True)
     subprocess.run(["git", "init", "-q", "--initial-branch=main", str(g.path)], check=True, env=env)

@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""build_dataset.py - turn raw git output into a deterministic, versioned dataset.json.
-
-  python build_dataset.py --config wrapped.config.json [--raw out/2026/raw] [--out out/2026/dataset.json]
-                          [--previous out/2025/dataset.json]
-
-No network, no git calls: it only reads the files written by collect.py. The schema is
-documented in references/dataset-schema.md. Same raw input -> byte-identical output.
-"""
 from __future__ import annotations
 
 import argparse
@@ -21,6 +13,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C  # noqa: E402
 
+USAGE = """build_dataset.py - turn raw git output into a deterministic, versioned dataset.json.
+
+  python build_dataset.py --config wrapped.config.json [--raw out/2026/raw] [--out out/2026/dataset.json]
+                          [--previous out/2025/dataset.json]
+
+No network, no git calls: it only reads the files written by collect.py. The schema is
+documented in references/dataset-schema.md. Same raw input -> byte-identical output.
+"""
 CONVENTIONAL = re.compile(r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]*\))?!?: \S", re.I)
 CONV_PREFIX = re.compile(r"^\w+(\([^)]*\))?!?:\s*")
 FIX = re.compile(r"\b(fix|fixes|fixed|fixing|hotfix|bugfix|arregl\w*|corrig\w*|correg\w*|solucion\w*)\b", re.I)
@@ -35,8 +35,6 @@ def pct(a, b, nd=1):
 def short(h):
     return h[:8]
 
-
-# ----------------------------------------------------------------------------- lookups
 
 class Languages:
     def __init__(self):
@@ -84,10 +82,7 @@ class AIDetector:
         return bool(self.detect(fake))
 
 
-# ----------------------------------------------------------------------------- parsing
-
 def parse_numstat(path: Path, wanted: set[str], pfilter: C.PathFilter):
-    """Return {hash: [(added, deleted, path, binary)]} for the wanted hashes (post-exclusion)."""
     out = {}
     if not path.exists():
         return out
@@ -113,8 +108,6 @@ def parse_numstat(path: Path, wanted: set[str], pfilter: C.PathFilter):
 def iso_to_utc(s: str) -> dt.datetime:
     return dt.datetime.fromisoformat(s).astimezone(dt.timezone.utc)
 
-
-# ----------------------------------------------------------------------------- build
 
 def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
     manifest = C.read_json(raw / "manifest.json")
@@ -149,11 +142,10 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
         projects[c["project"]] = {"id": c["slug"], "name": c["name"], "full_name": full, "platform": c["platform"],
                                   "host": c.get("host"), "visibility": vis, "checkouts": 1}
 
-    # -- pass 1 records (dedup by hash, claim order = project, path)
     seen: set[str] = set()
     user: list[dict] = []
     merges: list[dict] = []
-    others = defaultdict(lambda: defaultdict(int))          # person -> project -> commits
+    others = defaultdict(lambda: defaultdict(int))
     other_names = defaultdict(Counter)
     coauthored_by_you = 0
     dup_user = 0
@@ -175,7 +167,7 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
             seen.add(d["hash"])
             if mine:
                 d["project"] = proj
-                d["remote"] = c.get("source") == "github-api"
+                d["remote"] = c.get("source") == C.REMOTE_SOURCE
                 (merges if len(d["parents"]) > 1 else user).append(d)
                 continue
             if len(d["parents"]) > 1:
@@ -211,10 +203,8 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
         u["utc"] = iso_to_utc(u["author_date"])
         u["ai"] = ai.detect(u)
     user.sort(key=lambda u: (u["utc"], u["hash"]))
-    # With anonymize_private, nothing specific to a non-public repo (name, subjects, words, files,
-    # per-repo stats) reaches the dataset; aggregate numbers still count every commit.
     hidden = {k for k, p in projects.items() if p["visibility"] != "public"} if cfg["privacy"]["anonymize_private"] else set()
-    public = [u for u in user if u["project"] not in hidden]
+    public_commits = [u for u in user if u["project"] not in hidden]
 
     ds = {
         "schema_version": C.SCHEMA_VERSION,
@@ -226,10 +216,10 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
         "calendar": _calendar(period, user),
         "time": _time(user),
         "repos": _repos(projects, user, langs, hidden),
-        "languages": _languages(public, langs),
-        "files": _files(public, projects),
-        "highlights": _highlights(public, projects),
-        "messages": _messages(user, public, stop),
+        "languages": _languages(public_commits, langs),
+        "files": _files(public_commits, projects),
+        "highlights": _highlights(public_commits, projects),
+        "messages": _messages(user, public_commits, stop),
         "collaboration": _collab(user, others, other_names, coauthored_by_you, identity, ai, projects, hidden, people),
         "ai": _ai(user, ai) | {"enabled": show_ai},
         "enrichment": _enrichment(enrich, period),
@@ -242,12 +232,11 @@ def build(cfg: dict, raw: Path, previous: dict | None) -> dict:
 
 
 def _automated_warnings(user, projects, min_commits=20, min_share=0.9):
-    """Repos where almost every commit has the same subject once digits are masked ("bump: 78")."""
-    by = defaultdict(Counter)
+    masked_subjects = defaultdict(Counter)
     for u in user:
-        by[u["project"]][re.sub(r"\d+", "#", u["subject"].lower()).strip()] += 1
+        masked_subjects[u["project"]][re.sub(r"\d+", "#", u["subject"].lower()).strip()] += 1
     out = []
-    for key, subjects in sorted(by.items()):
+    for key, subjects in sorted(masked_subjects.items()):
         n = sum(subjects.values())
         pattern, top = sorted(subjects.items(), key=lambda kv: (-kv[1], kv[0]))[0]
         if n >= min_commits and top / n >= min_share:
@@ -276,9 +265,9 @@ def _sources(manifest, projects, user, dup_user, cfg):
     for key, p in projects.items():
         plats[p["platform"]]["repos"] += 1
         plats[p["platform"]]["active"] += key in active
-    remote = [c for c in manifest["checkouts"] if c.get("source") == "github-api"]
+    remote = [c for c in manifest["checkouts"] if c.get("source") == C.REMOTE_SOURCE]
     remote_projects = {c["project"] for c in remote}
-    local_projects = {c["project"] for c in manifest["checkouts"] if c.get("source") != "github-api"}
+    local_projects = {c["project"] for c in manifest["checkouts"] if c.get("source") != C.REMOTE_SOURCE}
     return {
         "checkouts_scanned": len(manifest["checkouts"]) - len(remote),
         "repos_scanned": len(projects),
@@ -319,16 +308,14 @@ def _calendar(period, user):
 GH_LEVELS = {"NONE": 0, "FIRST_QUARTILE": 1, "SECOND_QUARTILE": 2, "THIRD_QUARTILE": 3, "FOURTH_QUARTILE": 4}
 
 
-def _day_stats(period, counts, levels=None):
-    """GitHub-like calendar for {date: count} (days > 0 only): levels, streak, longest break, busiest day.
-    `levels` ({date: 0-4}) are GitHub's own intensities; without them the level is linear on the max day."""
+def _day_stats(period, counts, github_levels=None):
     s, e = dt.date.fromisoformat(period["start"]), dt.date.fromisoformat(period["end"])
     mx = max(counts.values()) if counts else 0
     days, d = [], s
     while d <= e:
         k = d.isoformat()
         c = counts.get(k, 0)
-        lv = levels[k] if levels and k in levels else 0 if c == 0 else min(4, math.ceil(4 * c / mx))
+        lv = github_levels[k] if github_levels and k in github_levels else 0 if c == 0 else min(4, math.ceil(4 * c / mx))
         days.append({"date": k, "count": c, "level": lv})
         d += dt.timedelta(days=1)
     best = cur = None
@@ -352,7 +339,7 @@ def _day_stats(period, counts, levels=None):
     busiest = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0] if counts else None
     return {
         "days": days, "max_day_count": mx,
-        "level_rule": "level = GitHub contributionLevel (quartiles)" if levels
+        "level_rule": "level = GitHub contributionLevel (quartiles)" if github_levels
                       else "level = ceil(4*count/max_day_count), 0 when count = 0",
         "longest_streak": best or {"days": 0, "start": None, "end": None},
         "longest_break": gap_best or {"days": 0, "after": None, "before": None},
@@ -472,8 +459,7 @@ def _highlights(user, projects):
     }
 
 
-def _messages(user, shown, stop):
-    """Counts and percentages over every commit; anything that quotes text only over `shown` (public)."""
+def _messages(user, public_commits, stop):
     n = len(user)
     words = Counter()
     conv_types = Counter()
@@ -485,14 +471,14 @@ def _messages(user, shown, stop):
             conv_types[m.group(1).lower()] += 1
         if FIX.search(s):
             fixes += 1
-    for u in shown:
+    for u in public_commits:
         s = u["subject"]
         body = CONV_PREFIX.sub("", s, count=1) if CONVENTIONAL.match(s) else s
         for w in WORD.findall(body.lower()):
             w = w.strip("'-")
             if len(w) >= 3 and w not in stop:
                 words[w] += 1
-    by_len = sorted(shown, key=lambda u: (len(u["subject"]), u["utc"], u["hash"]))
+    by_len = sorted(public_commits, key=lambda u: (len(u["subject"]), u["utc"], u["hash"]))
     pick = lambda u: {"subject": u["subject"], "length": len(u["subject"]), "hash": short(u["hash"]), "date": u["date"]}
     conv = sum(conv_types.values())
     return {
@@ -501,8 +487,8 @@ def _messages(user, shown, stop):
         "fix_commits": fixes, "fix_pct": pct(fixes, n),
         "conventional_commits": conv, "conventional_pct": pct(conv, n),
         "conventional_types": [{"type": t, "count": c} for t, c in sorted(conv_types.items(), key=lambda kv: (-kv[1], kv[0]))],
-        "shortest": pick(by_len[0]) if shown else None,
-        "longest": pick(sorted(shown, key=lambda u: (-len(u["subject"]), u["utc"], u["hash"]))[0]) if shown else None,
+        "shortest": pick(by_len[0]) if public_commits else None,
+        "longest": pick(sorted(public_commits, key=lambda u: (-len(u["subject"]), u["utc"], u["hash"]))[0]) if public_commits else None,
         "avg_subject_length": round(statistics.mean(len(u["subject"]) for u in user), 1) if n else 0.0,
         "with_body": sum(1 for u in user if "\n" in u["message"].strip()),
     }
@@ -510,8 +496,7 @@ def _messages(user, shown, stop):
 
 def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects, hidden, people):
     gh = lambda key: {f: (people.get(key) or {}).get(f) for f in ("login", "avatar_file", "avatar_url")}
-    # one person per GitHub login: the same account often commits from several emails
-    person = lambda key: "@" + login.lower() if (login := (people.get(key) or {}).get("login")) else key
+    merge_by_login = lambda key: "@" + login.lower() if (login := (people.get(key) or {}).get("login")) else key
     co = Counter()
     co_names = defaultdict(Counter)
     gh_key = {}
@@ -525,7 +510,7 @@ def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects
             if identity.matches((name, email)) or ai.is_ai_identity(name, email) or BOT.search(f"{name} {email}"):
                 continue
             raw_key = email or name.lower()
-            key = person(raw_key)
+            key = merge_by_login(raw_key)
             if key in seen:
                 continue
             seen.add(key)
@@ -538,7 +523,7 @@ def _collab(user, others, other_names, coauthored_by_you, identity, ai, projects
     mine = {u["project"] for u in user}
     merged, merged_names, gh_key = defaultdict(Counter), defaultdict(Counter), {}
     for raw_key, per in others.items():
-        key = person(raw_key)
+        key = merge_by_login(raw_key)
         merged[key].update(per)
         merged_names[key].update(other_names[raw_key])
         gh_key.setdefault(key, raw_key)
@@ -579,6 +564,15 @@ def _first(us):
     return {"date": us[0]["date"], "hash": short(us[0]["hash"]), "tools": us[0]["ai"]} if us else None
 
 
+def _dated_in_period(iso, period):
+    return bool(iso) and C.in_period(iso, period)
+
+
+def _hours_to_merge(pr):
+    return (iso_to_utc(pr["mergedAt"].replace("Z", "+00:00"))
+            - iso_to_utc(pr["createdAt"].replace("Z", "+00:00"))).total_seconds() / 3600
+
+
 def _enrichment(enrich, period):
     if not enrich:
         return None
@@ -587,13 +581,12 @@ def _enrichment(enrich, period):
         if not d or not d.get("available"):
             out[plat] = {"available": False, "reason": (d or {}).get("reason")}
             continue
-        inp = lambda s: bool(s) and period["start"] <= s[:10] <= period["end"]
-        prs = [p for p in d.get("prs", []) if inp((p.get("pullRequest") or p).get("createdAt"))]
+        prs = [p for p in d.get("prs", []) if _dated_in_period((p.get("pullRequest") or p).get("createdAt"), period)]
         prs = [(p.get("pullRequest") or p) for p in prs]
         merged = [p for p in prs if p.get("mergedAt")]
-        hours = sorted((iso_to_utc(p["mergedAt"].replace("Z", "+00:00")) - iso_to_utc(p["createdAt"].replace("Z", "+00:00"))).total_seconds() / 3600 for p in merged)
-        reviews = [r for r in d.get("reviews", []) if inp(r.get("occurredAt"))]
-        issues = [i for i in d.get("issues", []) if inp((i.get("issue") or i).get("createdAt"))]
+        hours = sorted(_hours_to_merge(p) for p in merged)
+        reviews = [r for r in d.get("reviews", []) if _dated_in_period(r.get("occurredAt"), period)]
+        issues = [i for i in d.get("issues", []) if _dated_in_period((i.get("issue") or i).get("createdAt"), period)]
         row = {"available": True, "prs_opened": len(prs), "prs_merged": len(merged), "reviews": len(reviews),
                "issues_opened": len(issues),
                "avg_hours_to_merge": round(statistics.mean(hours), 1) if hours else None,
@@ -613,16 +606,13 @@ CONTRIB_PARTS = (("commits", "totalCommitContributions"), ("prs", "totalPullRequ
 
 
 def _contributions(enrich, period, anonymize, public_cfg):
-    """Everything GitHub counts as a contribution. Totals and the breakdown come from GitHub's own
-    counters (so they add up to the profile total); PR/review/issue details from the paginated lists.
-    Titles and repo names of private repos only with anonymize off (aggregate counts always)."""
     g = (enrich or {}).get("github") or {}
     if not g.get("available") or not g.get("totals"):
         return {"available": False}
-    inp = lambda s: bool(s) and period["start"] <= s[:10] <= period["end"]
     total = sum(t.get("totalContributions", 0) for t in g["totals"])
     parts = [(k, sum(t.get(f, 0) for t in g["totals"])) for k, f in CONTRIB_PARTS]
-    parts.append(("private", max(0, total - sum(v for _, v in parts))))   # counted by the calendar, no detail
+    counted_without_detail = max(0, total - sum(v for _, v in parts))
+    parts.append(("private", counted_without_detail))
     base = sum(v for _, v in parts)
     breakdown = [{"id": k, "count": v, "share_pct": pct(v, base)} for k, v in parts if v]
     non_commit = sum(v for k, v in parts if k in ("prs", "reviews", "issues"))
@@ -635,16 +625,15 @@ def _contributions(enrich, period, anonymize, public_cfg):
         name = repo(node).lower()
         return not anonymize or r.get("isPrivate") is False or name in public_cfg or name.split("/")[-1] in public_cfg
 
-    prs = [p for p in ((p.get("pullRequest") or p) for p in g.get("prs", [])) if inp(p.get("createdAt"))]
+    prs = [p for p in ((p.get("pullRequest") or p) for p in g.get("prs", [])) if _dated_in_period(p.get("createdAt"), period)]
     merged = [p for p in prs if p.get("mergedAt")]
     for p in merged:
-        p["hours"] = round((iso_to_utc(p["mergedAt"].replace("Z", "+00:00"))
-                            - iso_to_utc(p["createdAt"].replace("Z", "+00:00"))).total_seconds() / 3600, 1)
+        p["hours"] = round(_hours_to_merge(p), 1)
     hours = sorted(p["hours"] for p in merged)
     by_month = [{"month": m, "opened": sum(1 for p in prs if p["createdAt"][:7] == m),
                  "merged": sum(1 for p in merged if p["mergedAt"][:7] == m)} for m in _months(period)]
-    reviews = [r for r in g.get("reviews", []) if inp(r.get("occurredAt"))]
-    issues = [(i.get("issue") or i) for i in g.get("issues", []) if inp((i.get("issue") or i).get("createdAt"))]
+    reviews = [r for r in g.get("reviews", []) if _dated_in_period(r.get("occurredAt"), period)]
+    issues = [(i.get("issue") or i) for i in g.get("issues", []) if _dated_in_period((i.get("issue") or i).get("createdAt"), period)]
 
     per_repo = defaultdict(lambda: {"prs": 0, "merged": 0, "reviews": 0})
     for p in prs:
@@ -659,7 +648,7 @@ def _contributions(enrich, period, anonymize, public_cfg):
                      "date": p["createdAt"][:10]}
     public_merged = sorted((p for p in merged if shown(p)), key=lambda p: (p["hours"], p["createdAt"]))
     states = Counter(((r.get("pullRequestReview") or {}).get("state") or "COMMENTED").lower() for r in reviews)
-    cal_counts = {d["date"]: d["count"] for d in g.get("calendar", []) if inp(d["date"]) and d["count"]}
+    cal_counts = {d["date"]: d["count"] for d in g.get("calendar", []) if _dated_in_period(d["date"], period) and d["count"]}
     cal_levels = {d["date"]: GH_LEVELS[d["level"]] for d in g.get("calendar", []) if d.get("level") in GH_LEVELS}
     return {
         "available": True, "source": "github", "login": g.get("login"),
@@ -727,7 +716,6 @@ def _yoy(ds, prev, show_ai):
 
 
 INSIGHTS = [
-    # id, ref, baseline (value/baseline = score); heuristics documented in dataset-schema.md
     ("night_owl", "time.night_pct", 10), ("early_bird", "time.early_pct", 15),
     ("weekend_warrior", "time.weekend_pct", 15), ("streak", "calendar.longest_streak.days", 7),
     ("consistency", "calendar.active_days_pct", 40), ("ai_assisted", "ai.assisted_pct", 20),
@@ -758,7 +746,7 @@ def _insights(ds, show_ai):
         r = round(100.0 * t["lines_deleted"] / t["lines_added"], 1)
         rows.append({"id": "cleaner", "ref": "totals.lines_deleted", "value": r, "baseline": 60, "score": round(r / 60, 2)})
     if ds.get("yoy"):
-        for key in ("commits", "active_days", "ai_assisted_pct", "night_pct", "contributions"):  # ai only when shown (see _yoy)
+        for key in ("commits", "active_days", "ai_assisted_pct", "night_pct", "contributions"):
             dd = ds["yoy"]["deltas"].get(key)
             if dd and dd.get("pct") is not None:
                 rows.append({"id": f"yoy_{key}", "ref": f"yoy.deltas.{key}.pct", "value": dd["pct"],
@@ -768,7 +756,7 @@ def _insights(ds, show_ai):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=USAGE, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="wrapped.config.json")
     ap.add_argument("--raw")
     ap.add_argument("--out")
